@@ -44,23 +44,31 @@ The Monitor view shows history over 24 hours, 7 days or 30 days. History builds 
 
 FrostByte is private by design. It listens only on the server's loopback address (`127.0.0.1`), not on your LAN or the public internet.
 
-### Option 1: Remote Desktop (easiest on Windows)
+For private viewing, enable the [authenticated dashboard](docs/private-access.md) first. An existing Cloudflare Zero Trust private route with Access can reach a private HTTPS proxy on the server. WARP by itself does not create this route. The private hostname is read-only. Leave the admin password unset for viewer-only access everywhere.
+
+The default local demo has full controls and no login. Keep it on a trusted computer. Never publish FrostByte, open a router port or point a public proxy at it.
+
+### Remote Desktop
 
 Connect to your server using your existing, trusted Remote Desktop setup. On the server's desktop, open the browser and go to [http://127.0.0.1:8000](http://127.0.0.1:8000). This requires no changes to FrostByte.
 
-### Option 2: SSH tunnel (use your own laptop's browser)
+### SSH over an existing private network
 
 If your server already has a securely configured SSH server, and your laptop can reach it through your private network or a trusted VPN, open a terminal on your laptop:
 
 ```sh
-ssh -N -L 8000:127.0.0.1:8000 username@server-address
+ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 username@server-address
 ```
 
 Replace `username` and `server-address` with your server's SSH account and reachable private address or hostname. Keep the SSH session open, then visit [http://127.0.0.1:8000](http://127.0.0.1:8000) in your laptop's browser. Closing the tunnel disconnects remote access without stopping FrostByte on the server.
 
 Use the same port on both ends of the tunnel. If port 8000 is occupied, start FrostByte with `--port 8100` and change both tunnel ports and the browser URL to 8100.
 
-**Important:** FrostByte has no built-in login and assumes that anyone who can reach its port is trusted. Do not forward port 8000 on your router, publish it through a reverse proxy or expose it directly through a public domain. It rejects forwarded HTTP headers and unexpected hostnames. Use your existing private access method instead.
+A tunnel looks local to FrostByte. Enable authentication before tunnelling. Use a viewer account and keep admin credentials off remote devices.
+
+## Alerts and total outage detection
+
+[Optional email, ntfy and a private heartbeat](docs/private-access.md#outbound-alerts) are disabled by default. Email and ntfy send short health messages. An independent receiver can alert you if the whole server stops checking in.
 
 ## Add your services
 
@@ -178,7 +186,7 @@ The optional original AI diary uses `FROSTBYTE_LLM_BASE_URL`, `FROSTBYTE_LLM_MOD
 | The launcher closes or Python is not found | Install Python 3.10+ and run the launcher from a terminal to see the error |
 | The page does not open | Confirm FrostByte is running and that port 8000 is available |
 | Immich or Jellyfin shows offline | Verify the service is running on the same server and check its configured port |
-| I cannot open the dashboard from another device | Use Remote Desktop or the SSH tunnel described above; direct LAN access is not supported |
+| I cannot open the dashboard from another device | Check the [private access guide](docs/private-access.md) and your approved private route |
 | There is no history yet | Leave FrostByte running to collect readings |
 | Docker does not appear | Check that the Docker CLI can access your intended local engine |
 

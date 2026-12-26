@@ -108,8 +108,10 @@ function render(){
     $('cards').innerHTML=metrics.map(([n,value,sub])=>'<article><small>'+n.toUpperCase()+'</small><div class="metric">'+pct(value)+'</div><div class="track"><i style="width:'+(value||0)+'%"></i></div><div class="sub">'+sub+'</div></article>').join('')+
       '<article><small>NETWORK</small><div class="metric">↓ '+bytes(s.network[0])+'/s</div><div class="sub">↑ '+bytes(s.network[1])+'/s · All interfaces</div></article>'
     update('services',services.map(([n,i])=>row(n,details(i),serviceStatus(i))).join('')||'<p>No checks configured.</p>')
-    update('notes',s.notes.map(i=>'<div class="row"><span>'+esc(i.text)+'</span><time>'+time(i.time)+'</time></div>').join(''))
-    $('pokes').textContent=s.pokes+(s.pokes===1?' pet':' pets')
+    if(!s.readOnly){
+      update('notes',s.notes.map(i=>'<div class="row"><span>'+esc(i.text)+'</span><time>'+time(i.time)+'</time></div>').join(''))
+      $('pokes').textContent=s.pokes+(s.pokes===1?' pet':' pets')
+    }
     $('streak').textContent=age(p.streak)+' healthy'
     update('medals',[['First hello',s.pokes],['One hour healthy',p.streak>=3600],['First rescue',p.rescues],['100 XP',p.xp>=100]].map(([title,won])=>tag((won?'✓ ':'')+title,won?'won':'')).join(''))
   }
@@ -119,11 +121,13 @@ function render(){
       update('drives',Object.entries(s.drives||{}).map(([letter,drive])=>driveRow(letter,drive)).join('')||'<p>Drive readings unavailable.</p>')
     }
     update('checks',services.map(([n,i])=>row(n,serviceDetails(i),serviceStatus(i))).join('')||'<p>No checks configured.</p>')
-    $('docker').textContent=s.docker
-    update('containers',Object.entries(s.containers).map(([n,i])=>row(n,[i.status,i.cpu&&'CPU '+i.cpu,i.memory&&'RAM '+i.memory,i.network&&'Net '+i.network].filter(Boolean).join(' · '),tag(i.state,i.state==='running'?'good':''))).join('')||'<p>No container readings.</p>')
-    update('peers',Object.entries(s.peers).map(([n,i])=>row(n,i?'CPU '+pct(i.cpu)+' · RAM '+pct(i.ram)+' · Disk '+pct(i.disk)+' · '+i.services+' online':'Unavailable')).join('')||'<p>Add local forwarded ports in home.json to monitor other servers.</p>')
-    const kwh=o.watts*168/1000
-    $('cost').textContent=o.watts&&o.tariff?kwh.toFixed(2)+' kWh · £'+(kwh*o.tariff/100).toFixed(2)+' per week at '+o.watts+' W and '+o.tariff+'p/kWh.':'Enter average power and your tariff for a weekly estimate.'
+    if(!s.readOnly){
+      $('docker').textContent=s.docker
+      update('containers',Object.entries(s.containers).map(([n,i])=>row(n,[i.status,i.cpu&&'CPU '+i.cpu,i.memory&&'RAM '+i.memory,i.network&&'Net '+i.network].filter(Boolean).join(' · '),tag(i.state,i.state==='running'?'good':''))).join('')||'<p>No container readings.</p>')
+      update('peers',Object.entries(s.peers).map(([n,i])=>row(n,i?'CPU '+pct(i.cpu)+' · RAM '+pct(i.ram)+' · Disk '+pct(i.disk)+' · '+i.services+' online':'Unavailable')).join('')||'<p>Add local forwarded ports in home.json to monitor other servers.</p>')
+      const kwh=o.watts*168/1000
+      $('cost').textContent=o.watts&&o.tariff?kwh.toFixed(2)+' kWh · £'+(kwh*o.tariff/100).toFixed(2)+' per week at '+o.watts+' W and '+o.tariff+'p/kWh.':'Enter average power and your tariff for a weekly estimate.'
+    }
   }
   if(page==='developer'){
     $('checked').textContent=s.lastCheck?'Checked '+time(s.lastCheck*1000):'Starting'
@@ -195,6 +199,14 @@ async function refresh(){
   const timeout=setTimeout(()=>controller.abort(),12000)
   try{
     const next=await api('state?view='+view,null,controller.signal)
+    if(id!==requestId)return
+    document.body.dataset.access=next.readOnly?'viewer':'admin'
+    $('viewer').hidden=!next.readOnly
+    if(next.readOnly && $('preferences').open)$('preferences').close()
+    if(next.readOnly && view==='developer'){
+      navigate()
+      return
+    }
     const diagnostics=view==='developer'?await api('diagnostics',null,controller.signal):null
     if(id!==requestId)return
     state=next
@@ -227,12 +239,17 @@ function syncView(){
 }
 function navigate(){
   page=['monitor','developer'].includes(location.hash.slice(1))?location.hash.slice(1):'pet'
+  if(page==='developer' && document.body.dataset.access==='viewer'){
+    window.history.replaceState(null,'','#pet')
+    page='pet'
+  }
   document.querySelectorAll('main section').forEach(s=>s.hidden=s.id!==page)
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+page))
   syncView()
   window.scrollTo(0,0)
 }
 async function submit(path,body={}){
+  if(document.body.dataset.access!=='admin')return
   try{
     const result=await api(path,body)
     if(result.message&&path!=='ask')toast(result.message)
@@ -272,7 +289,7 @@ $('ask').onsubmit=async e=>{
   $('answer').textContent=result?.message||'Report unavailable.'
 }
 function prefs(){
-  if(!state)return
+  if(!state || document.body.dataset.access!=='admin')return
   const fields=$('prefs').elements
   fields.hat.innerHTML=Object.entries(state.hats).map(([n,x])=>'<option value="'+n+'" '+(x>state.progress.xp?'disabled':'')+'>'+n+' · '+x+' XP</option>').join('')
   for(const [k,v] of Object.entries(state.settings))if(fields.namedItem(k))fields.namedItem(k).value=v

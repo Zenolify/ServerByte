@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -29,7 +30,8 @@ def monitor_fixture(route, second_drive):
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     config = Path(tmp) / 'home.json'
     config.write_text(json.dumps({'services': {}}))
-    env = dict(os.environ, FROSTBYTE_CONFIG=str(config), FROSTBYTE_DATA_DIR=tmp)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('FROSTBYTE_', 'TRIGGER_'))}
+    env.update(FROSTBYTE_CONFIG=str(config), FROSTBYTE_DATA_DIR=tmp)
     server = subprocess.Popen([sys.executable, 'server.py', '--port', '0'], env=env,
                               stdout=subprocess.PIPE, text=True)
     try:
@@ -142,6 +144,42 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert page.request.post(url + '/api/demo').status == 403
         assert page.request.get(url + '/api/report').status == 200
         assert not errors, errors
+        page.close()
+        private = Path(tmp) / 'private'
+        private.mkdir()
+        config = private / 'home.json'
+        config.write_text(json.dumps({'services': {}, 'privateAccess': True}))
+        password = secrets.token_urlsafe(32)
+        env.update(FROSTBYTE_CONFIG=str(config), FROSTBYTE_DATA_DIR=str(private),
+                   FROSTBYTE_VIEW_PASSWORD=password)
+        protected = subprocess.Popen([sys.executable, 'server.py', '--port', '0'], env=env,
+                                     stdout=subprocess.PIPE, text=True)
+        try:
+            url = protected.stdout.readline().strip().split()[-1]
+            assert url.startswith('http://127.0.0.1:')
+            page = browser.new_page(viewport={'width': 375, 'height': 840},
+                                    http_credentials={'username': 'viewer', 'password': password})
+            requests = []
+            page.on('request', lambda req: requests.append((req.method, req.url)))
+            page.on('pageerror', lambda err: errors.append(str(err)))
+            page.goto(url + '/#developer')
+            expect(page.locator('#viewer')).to_be_visible()
+            expect(page.locator('#pet')).to_be_visible()
+            expect(page.locator('#greeting')).to_contain_text('Frost')
+            for selector in ('#poke', '#edit', '#theme', '#developer', 'nav a[href="#developer"]'):
+                expect(page.locator(selector)).to_be_hidden()
+            page.click('nav a[href="#monitor"]')
+            expect(page.locator('#charts svg')).to_have_count(4)
+            expect(page.locator('#checks')).to_contain_text('No checks configured')
+            for selector in ('#containers', '#peers', '#cost'):
+                expect(page.locator(selector)).to_be_hidden()
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            assert all(method == 'GET' and '/api/diagnostics' not in path for method, path in requests)
+            assert not errors, errors
+            print('Authenticated mobile viewer passed.')
+        finally:
+            protected.terminate()
+            protected.wait(timeout=10)
         browser.close()
     finally:
         server.terminate()

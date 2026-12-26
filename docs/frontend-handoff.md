@@ -1,6 +1,8 @@
 # Private home UI
 
-The single page uses #pet, #monitor and #developer. The old /developer/ link redirects to the developer view. All routes are loopback-only and all POSTs require the matching browser Origin.
+The single page uses #pet, #monitor and #developer. The old /developer/ link redirects to the developer view. The listener stays on loopback. All POSTs require the matching browser Origin. The table describes the local admin contract.
+
+With [private access](private-access.md), authenticate assets and API requests via the browser’s Basic challenge. Keep credentials out of JavaScript and storage. Every valid viewer state projection includes `readOnly: true`, even with a developer or default view. Render Companion and Monitor only. Redirect #developer to #pet before fetching diagnostics. Hide controls by default until the server returns the admin state. Viewers can read history and summary. The server rejects every viewer mutation, report and diagnostic route regardless of UI state.
 
 | Route | Contract |
 | --- | --- |

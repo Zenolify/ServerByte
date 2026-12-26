@@ -1,4 +1,6 @@
 *{box-sizing:border-box} [hidden]{display:none!important}
+body:not([data-access=admin]) [data-admin]{display:none!important}
+body:not([data-access=admin]) #companion-panels{grid-template-columns:1fr}
 :root{font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:#172f40;background:#f4f7fa;--line:#dde5eb;--blue:#245ee1;--muted:#566d80;--tint:#eaf1ff}
 body,h1,h2,h3,p{margin:0}
 body[data-theme=spring]{--blue:#a84071;--tint:#fff1f7;background:#fcf7f9}

@@ -15,6 +15,7 @@ import drives
 import health_cache
 import host_metrics
 import integrations as io
+import notifications
 
 THEMES = ('winter', 'spring', 'summer', 'autumn', 'city')
 HATS = {'none': 0, 'scarf': 5, 'crown': 20, 'halo': 50}
@@ -31,6 +32,7 @@ class Station:
         self.drives = {}
         self.lock = threading.RLock()
         self.outbox = queue.Queue(maxsize=50)
+        self.notifications = notifications.Dispatcher(cfg, self.specs)
         self.db = sqlite3.connect(pet.data_dir / 'monitor.sqlite3', check_same_thread=False)
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
@@ -94,6 +96,8 @@ class Station:
             self.db.execute('INSERT INTO events VALUES (?,?,?,?)', (int(time.time()), name, title, detail))
             if alert and os.getenv('FROSTBYTE_DISCORD') and not self.outbox.full():
                 self.outbox.put_nowait(f'Frostbyte · {name} · {title} {detail}')
+            if alert:
+                self.notifications.enqueue(name, title)
 
     def observe(self, name, item, now):
         inc = self.incidents.setdefault(name, dict(fails=0, good=0, attempts=0, until=0, since=0))
@@ -344,6 +348,13 @@ class Station:
             self._network_at, self._network_previous = now, totals
 
     def background(self):
+        if 'watchdog' in self.notifications.channels:
+            threading.Thread(target=self.notifications.watchdog,
+                             args=(self.pet.stop, self._watchdog_fresh, self._delivery_failed),
+                             daemon=True).start()
+        if self.notifications.channels.keys() & {'ntfy', 'email'}:
+            threading.Thread(target=self.notifications.run, args=(self.pet.stop, self._delivery_failed),
+                             daemon=True).start()
         while not self.pet.stop.is_set():
             try:
                 today = str(date.today())
@@ -363,6 +374,17 @@ class Station:
             except sqlite3.Error:
                 self.persist = False
                 self.pet.stop.wait(10)
+
+    def _watchdog_fresh(self):
+        with self.lock:
+            return self.persist and bool(self.last_check) and 0 <= time.time() - self.last_check < 90
+
+    def _delivery_failed(self, channel):
+        try:
+            with self.lock, self.db:
+                self.event(channel, 'Delivery failed')
+        except sqlite3.Error:
+            pass
 
     def request_inventory(self):
         # One shared refresh for all Monitor tabs. Recovery always inspects its target directly.

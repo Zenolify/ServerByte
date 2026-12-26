@@ -1,4 +1,7 @@
 import argparse
+import base64
+import hmac
+import re
 import json
 import os
 import threading
@@ -17,8 +20,54 @@ ROOT = Path(__file__).resolve().parent
 PUBLIC = ROOT / 'public'
 
 
+class Access:
+    """Authenticate every request when private viewing is enabled, including assets."""
+    def __init__(self, cfg):
+        enabled = cfg.get('privateAccess', False)
+        self.host = cfg.get('privateHost')
+        self.viewer = self.admin = None
+        if type(enabled) is not bool:
+            raise ValueError('privateAccess must be a boolean')
+        viewer = os.getenv('FROSTBYTE_VIEW_PASSWORD')
+        admin = os.getenv('FROSTBYTE_ADMIN_PASSWORD')
+        if not enabled:
+            if 'privateHost' in cfg or viewer is not None or admin is not None:
+                raise ValueError('Set privateAccess to true before configuring dashboard access')
+            return
+        if 'privateHost' in cfg:
+            label = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+            if (not isinstance(self.host, str) or len(self.host) > 253
+                    or not re.fullmatch(rf'(?:{label}\.)+[a-z]{{2,63}}', self.host)
+                    or self.host.endswith('.localhost')):
+                raise ValueError('privateHost must be an exact lowercase private DNS name')
+        self.viewer = self.credential('viewer', viewer)
+        if admin is not None:
+            if admin == viewer:
+                raise ValueError('Dashboard passwords must be different')
+            self.admin = self.credential('admin', admin)
+
+    @staticmethod
+    def credential(user, password):
+        if not password or not re.fullmatch('[a-zA-Z0-9_-]{32,128}', password):
+            raise ValueError(f'Set a random 32–128 character URL-safe {user} password in the environment')
+        return base64.b64encode(f'{user}:{password}'.encode('ascii'))
+
+    def role(self, header):
+        if self.viewer is None:
+            return 'admin'
+        scheme, _, value = header.partition(' ')
+        if scheme.lower() == 'basic':
+            supplied = value.encode('latin-1')
+            if hmac.compare_digest(self.viewer, supplied):
+                return 'viewer'
+            if self.admin and hmac.compare_digest(self.admin, supplied):
+                return 'admin'
+        return None
+
+
 class Handler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, pet, **kwargs):
+    def __init__(self, *args, pet, access, **kwargs):
+        self.access = access
         self.pet = pet
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
 
@@ -27,11 +76,16 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(status)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
         self.end_headers()
         self.wfile.write(body)
 
+    def log_message(self, fmt, *args):
+        # The default handler logs raw request targets, including query strings.
+        pass
+
     def end_headers(self):
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Referrer-Policy', 'same-origin')
         self.send_header('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'")
         self.send_header('X-Content-Type-Options', 'nosniff')
         super().end_headers()
@@ -41,13 +95,61 @@ class Handler(SimpleHTTPRequestHandler):
             return False
         port = self.server.server_port
         host = self.headers.get('Host', '')
-        trusted = host in (f'127.0.0.1:{port}', f'localhost:{port}')
-        if (not trusted or self.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site')
-                or any(h in self.headers for h in ('Forwarded', 'X-Forwarded-For', 'X-Real-IP'))
-                or (self.command == 'POST' and self.headers.get('Origin') != 'http://' + host)):
+        private = host == self.access.host
+        expected = ('https://' if private else 'http://') + host
+        origins = self.headers.get_all('Origin', [])
+        sites = self.headers.get_all('Sec-Fetch-Site', [])
+        if (self.headers.get_all('Host') != [host]
+                or (not private and host not in (f'127.0.0.1:{port}', f'localhost:{port}'))
+                or not self.path.startswith('/') or self.headers.defects
+                or len(self.headers.get_all('Authorization', [])) > 1
+                or sites and sites not in (['same-origin'], ['none'])
+                or origins and origins != [expected]
+                or any(h.lower().startswith(('forwarded', 'x-forwarded-', 'x-real-ip', 'cf-'))
+                       for h in self.headers)):
+            self.send_error(403)
+            return False
+        role = self.access.role(self.headers.get('Authorization', ''))
+        if role is None:
+            self.send_response(401)
+            self.send_header('WWW-Authenticate', 'Basic realm="FrostByte"')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return False
+        self.viewer = role == 'viewer'
+        path = urlsplit(self.path).path
+        if ((private and not self.viewer)
+                or (self.command == 'POST' and origins != [expected])
+                or (self.viewer and (self.command not in ('GET', 'HEAD')
+                                     or path not in ('/', '/index.html', '/app.js', '/style.css',
+                                                     '/scene.js', '/snowman.png', '/favicon.ico',
+                                                     '/api/state', '/api/history', '/api/summary')))):
             self.send_error(403)
             return False
         return True
+
+    def viewer_state(self, view):
+        # Never request inventory or load the developer view for a viewer.
+        state = self.pet.station.snapshot('monitor' if view == 'monitor' else 'pet')
+        pet = self.pet.snapshot()
+        settings = {k: state['settings'][k] for k in ('name', 'theme', 'hat', 'cpu', 'ram', 'disk')}
+        services = {}
+        for name, row in state['services'].items():
+            incident = row['incident']
+            services[name] = {k: row[k] for k in ('ok', 'ms', 'detail', 'maintenance',
+                                                   'maintenanceWindow') if k in row}
+            services[name]['activity'] = {k: v for k, v in row['activity'].items()
+                                          if type(v) in (bool, int, float) and k in (
+                                              'streams', 'transcoding', 'assets', 'newAssets', 'storageBytes',
+                                              'failedJobs', 'activeJobs', 'jobsUnavailable', 'lastSync',
+                                              'syncFailures', 'certificateDays', 'spotifyConfigured', 'ageSeconds')}
+            services[name]['incident'] = {k: incident[k] for k in ('since', 'outageSeconds', 'lastOutageSeconds')
+                                           if k in incident}
+        return dict(readOnly=True, vitals=pet['vitals'], pokes=pet['pokes'], notes=[],
+                    recovery={'resting': pet['recovery']['resting']}, services=services, settings=settings,
+                    progress=state['progress'], system=state['system'], alerts=state['alerts'],
+                    persisted=state['persisted'], lastCheck=state['lastCheck'], network=state.get('network', []),
+                    drives=state.get('drives', {}), containers={}, peers={}, docker='Unavailable')
 
     def do_GET(self):
         path = urlsplit(self.path).path
@@ -55,6 +157,9 @@ class Handler(SimpleHTTPRequestHandler):
             view = parse_qs(urlsplit(self.path).query).get('view', ['all'])[0]
             if view not in ('pet', 'monitor', 'developer', 'all'):
                 self.send_error(400)
+                return
+            if self.viewer:
+                self.send_json(self.viewer_state(view))
                 return
             if view in ('monitor', 'all'):
                 self.pet.station.request_inventory()
@@ -123,9 +228,11 @@ def main():
     if args.note_interval < 1:
         parser.error('--note-interval must be at least one second')
 
+    cfg = integrations.config()
+    access = Access(cfg)
     pet = Pet(Path(os.environ.get('FROSTBYTE_DATA_DIR', ROOT / '.data')))
-    pet.station = Station(pet, integrations.config())
-    with ThreadingHTTPServer((args.host, args.port), partial(Handler, pet=pet)) as server:
+    pet.station = Station(pet, cfg)
+    with ThreadingHTTPServer((args.host, args.port), partial(Handler, pet=pet, access=access)) as server:
         threading.Thread(target=pet.sample_loop, args=(pet.station.pulse,), daemon=True).start()
         for target in (pet.station.run, pet.station.background):
             threading.Thread(target=target, daemon=True).start()
