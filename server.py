@@ -4,6 +4,7 @@ import hmac
 import re
 import json
 import os
+import socket
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -219,20 +220,33 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_error(404)
 
 
+class DashboardServer(ThreadingHTTPServer):
+    def server_bind(self):
+        if os.name == 'nt':
+            # Windows SO_REUSEADDR can allow a second server on an active port.
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def main():
     parser = argparse.ArgumentParser(description='Run the Frostbyte snow globe.')
     parser.add_argument('--host', default='127.0.0.1', choices=['127.0.0.1'])
     parser.add_argument('--port', type=int, default=8000)
     parser.add_argument('--note-interval', type=int, default=60)
+    parser.add_argument('--docker-warmup', type=int, default=0, metavar='SECONDS')
+    parser.add_argument('--require-config', action='store_true')
     args = parser.parse_args()
+    if not 0 <= args.docker_warmup <= 1800:
+        parser.error('--docker-warmup must be between 0 and 1800 seconds')
     if args.note_interval < 1:
         parser.error('--note-interval must be at least one second')
 
-    cfg = integrations.config()
+    cfg = integrations.config(require_file=args.require_config)
     access = Access(cfg)
     pet = Pet(Path(os.environ.get('FROSTBYTE_DATA_DIR', ROOT / '.data')))
-    pet.station = Station(pet, cfg)
-    with ThreadingHTTPServer((args.host, args.port), partial(Handler, pet=pet, access=access)) as server:
+    pet.station = Station(pet, cfg, docker_warmup=args.docker_warmup)
+    with DashboardServer((args.host, args.port), partial(Handler, pet=pet, access=access)) as server:
         threading.Thread(target=pet.sample_loop, args=(pet.station.pulse,), daemon=True).start()
         for target in (pet.station.run, pet.station.background):
             threading.Thread(target=target, daemon=True).start()

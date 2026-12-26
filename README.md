@@ -17,6 +17,8 @@ No cloud account, subscription or extra Python packages are required. Everything
 
 You can also clone the repository with Git and run `py -3 server.py` from its folder.
 
+For [optional Windows startup](docs/windows-startup.md), generate a Task Scheduler file with `py -3 windows_startup.py`. Review it before importing. Choose sign-in for Docker Desktop or boot for an unattended host with services available before login. Scheduled launches include a three-minute Docker warmup.
+
 ### Linux
 
 ```sh

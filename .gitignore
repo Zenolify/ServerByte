@@ -7,3 +7,4 @@ node_modules/
 home.json
 .venv/
 *.sqlite3*
+/FrostByte-startup.xml

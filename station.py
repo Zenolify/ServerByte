@@ -24,7 +24,8 @@ DAY = 86400
 
 
 class Station:
-    def __init__(self, pet, cfg):
+    def __init__(self, pet, cfg, docker_warmup=0):
+        self.docker_ready_at = time.monotonic() + docker_warmup if docker_warmup else None
         self.pet = pet
         self.cfg = cfg
         self.specs = cfg.get('services', {})
@@ -403,7 +404,10 @@ class Station:
     def inventory(self):
         try:
             try:
-                rows, status = io.containers(), 'Connected'
+                if self.warming_up():
+                    rows, status = {}, 'Docker warming up'
+                else:
+                    rows, status = io.containers(), 'Connected'
             except Exception:
                 rows, status = {}, 'Unavailable'
             peers = {}
@@ -436,6 +440,16 @@ class Station:
             self.event(name, 'Container ' + status, detail)
             self.save('incidents')
 
+    def warming_up(self):
+        return self.docker_ready_at is not None and time.monotonic() < self.docker_ready_at
+
+    def probe(self, spec):
+        if (spec.get('container') or spec.get('dockerDependent')) and self.warming_up():
+            if checks.scheduled(spec, time.time()):
+                return checks.paused()
+            return dict(ok=None, ms=None, maintenance=False, detail='Docker warming up', activity={})
+        return io.check(spec)
+
     def run(self):
         with ThreadPoolExecutor(max_workers=6) as pool:
             while not self.pet.stop.is_set():
@@ -444,7 +458,7 @@ class Station:
                 except Exception:
                     # A missing Windows API or driver must never stop service monitoring.
                     volumes = {}
-                readings = dict(zip(self.specs, pool.map(io.check, self.specs.values())))
+                readings = dict(zip(self.specs, pool.map(self.probe, self.specs.values())))
                 try:
                     self.sample(self.pet.current_vitals(), readings, int(time.time()), volumes)
                     for name in readings:

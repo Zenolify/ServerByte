@@ -12,6 +12,8 @@ def validate(spec):
     kind = spec.get('kind', 'http')
     if kind not in ('tcp', 'heartbeat', 'http', 'immich', 'jellyfin', 'nextcloud', 'caddy', 'tinsel'):
         raise ValueError('Unknown check kind')
+    if type(spec.get('dockerDependent', False)) is not bool:
+        raise ValueError('dockerDependent must be a boolean')
     if kind == 'heartbeat':
         if spec.get('container') or spec.get('policy', 'observe') != 'observe':
             raise ValueError('Heartbeat is observe-only')

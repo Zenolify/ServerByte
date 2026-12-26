@@ -21,9 +21,9 @@ HTTP_CHECK_TIMEOUT = 3
 HTTP_CONTENT_LIMIT = 65536
 
 
-def config():
+def config(require_file=False):
     path = Path(os.environ.get('FROSTBYTE_CONFIG', Path(__file__).with_name('home.json')))
-    cfg = json.loads(path.read_text(encoding='utf-8-sig')) if path.exists() else DEFAULT
+    cfg = json.loads(path.read_text(encoding='utf-8-sig')) if require_file or path.exists() else DEFAULT
     for option in ('driveHealth', 'exportMcpHealth'):
         if type(cfg.get(option, False)) is not bool:
             raise ValueError(f'{option} must be a boolean')
