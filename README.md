@@ -113,6 +113,8 @@ All service checks connect to the same host at `127.0.0.1`. API keys are optiona
 | Caddy | Set your site's domain, local HTTPS port and path to check the TLS certificate and response; warns at 14 days to expiry |
 | Tinsel FM | `/api/health`; checks availability and Spotify client configuration, not private playback |
 | HTTP | Check a local path, optionally require an exact status and a UTF-8 content marker |
+| [Kopia](docs/backup-sync.md#kopia) | Last successful snapshot and age from a private, single-source JSON export. Restore remains unverified. |
+| [Syncthing](docs/backup-sync.md#syncthing) | Local folder health, connected peer and remote completion via loopback GET requests |
 | [Minecraft](docs/monitoring.md#minecraft) | Optional Java status, advertised version, player counts and ping. Bedrock UDP and unknown-edition TCP checks show reachability only. |
 | TCP | Test whether a local port accepts connections |
 | Heartbeat | Check the age of a small local JSON timestamp from an existing job |

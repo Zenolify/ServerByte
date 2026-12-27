@@ -41,12 +41,23 @@ class Drive(HealthModel):
 
 class Service(HealthModel):
     id: Annotated[int, Field(ge=1, le=256)]
-    kind: Literal['http', 'tcp', 'heartbeat', 'immich', 'jellyfin', 'nextcloud', 'caddy', 'tinsel', 'minecraft', 'other']
+    kind: Literal['http', 'tcp', 'heartbeat', 'immich', 'jellyfin', 'nextcloud', 'caddy', 'tinsel', 'minecraft', 'kopia', 'syncthing', 'other']
     ok: bool | None
     maintenance: bool
     ms: Count | None
     outageSeconds: Count | None
     lastOutageSeconds: Count | None
+
+
+class Backup(HealthModel):
+    id: Annotated[int, Field(ge=1, le=256)]
+    lastBackup: Count | None
+    backupAgeSeconds: Count | None
+
+
+class Sync(HealthModel):
+    id: Annotated[int, Field(ge=1, le=256)]
+    syncPercent: Percent | None
 
 
 class Health(HealthModel):
@@ -60,8 +71,8 @@ class Health(HealthModel):
     uptimeSeconds: Count | None = None
     drives: list[Drive] = Field(default_factory=list, max_length=2)
     services: list[Service] = Field(default_factory=list, max_length=256)
-    backup: None = None
-    sync: None = None
+    backup: list[Backup] | None = None
+    sync: list[Sync] | None = None
 
 
 class HealthMCP(FastMCP):
@@ -105,7 +116,8 @@ def build_app(token, port=PORT):
         State ok identifies a recent sample. Check each service separately.
         Ignore absent readings. sampledAt is Unix seconds, storage is in bytes,
         rates are bytes per second and service IDs follow configuration order.
-        Backup and sync are unavailable until compatible collectors exist.
+        Match backup and sync by service ID and check service ok even at 100%.
+        lastBackup is Unix seconds. Freshness cannot establish restorability.
         """
         try:
             health = Health.model_validate(health_cache.read_health())

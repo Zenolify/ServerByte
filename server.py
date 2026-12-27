@@ -144,7 +144,8 @@ class Handler(SimpleHTTPRequestHandler):
                                               'streams', 'transcoding', 'assets', 'newAssets', 'storageBytes',
                                               'failedJobs', 'activeJobs', 'jobsUnavailable', 'lastSync',
                                               'syncFailures', 'certificateDays', 'spotifyConfigured', 'ageSeconds',
-                                              'playersOnline', 'playersMax')}
+                                              'playersOnline', 'playersMax', 'lastBackup',
+                                              'backupAgeSeconds', 'syncPercent')}
             version = row['activity'].get('version')
             if isinstance(version, str) and re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,3}){1,2}', version):
                 services[name]['activity']['version'] = version

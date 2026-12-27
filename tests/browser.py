@@ -25,6 +25,9 @@ def monitor_fixture(route, second_drive):
         'Game': dict(ok=True, detail='Java status', ms=7, incident={},
                      activity=dict(version='1.21.4', playersOnline=0, playersMax=20)),
         'Game proxy': dict(ok=True, detail='Java status', ms=2, incident={}, activity={}),
+        'Photos': dict(ok=False, detail='Kopia snapshot stale', incident={},
+                       activity=dict(lastBackup=1700000000, backupAgeSeconds=90000)),
+        'Peer': dict(ok=False, detail='Syncthing incomplete', incident={}, activity=dict(syncPercent=99.999)),
         'Web service': dict(ok=True, detail='HTTP 200', ms=5, activity={}, incident={}),
     })
     route.fulfill(response=response, json=data)
@@ -138,6 +141,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                     expect(page.locator('#checks').get_by_text('HTTP 200 · 5 ms')).to_be_visible()
                     expect(page.locator('#checks')).to_contain_text('Java status · Version 1.21.4 · 0/20 players · 7 ms')
                     expect(page.locator('#checks')).to_contain_text('Version unavailable · Player count unavailable')
+                    expect(page.locator('#checks')).to_contain_text('Last successful snapshot')
+                    expect(page.locator('#checks')).to_contain_text('Restore unverified')
+                    expect(page.locator('#checks')).to_contain_text('Syncthing incomplete · Peer <100%')
                     page.click('[data-days="30"]')
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width, view)
             second_drive.update(free=250_000_000_000, total=1_000_000_000_000, disk=1,

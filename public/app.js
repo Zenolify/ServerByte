@@ -53,6 +53,9 @@ function details(item){
     if(k==='spotifyConfigured')info.push(v?'Spotify configured':'Spotify setup needed')
     if(k==='storageBytes')info.push(bytes(v)+' used')
     if(k==='lastSync')info.push('Last sync '+new Date(v*1000).toLocaleString())
+    if(k==='lastBackup')info.push('Last successful snapshot '+new Date(v*1000).toLocaleString())
+    if(k==='backupAgeSeconds')info.push(age(v)+' ago · Restore unverified')
+    if(k==='syncPercent')info.push('Peer '+(v>99.9&&v<100?'<100%':pct(v)))
     if(k==='ageSeconds')info.push('Heartbeat age '+age(v))
     if(k==='jobsUnavailable')info.push('Job stats unavailable')
     if(labels[k])info.push(v+' '+labels[k])
@@ -62,6 +65,7 @@ function details(item){
 function serviceStatus(item){
   if(item.maintenance && item.ok==null)return tag('Maintenance')
   if(item.ok==null)return tag('Waiting')
+  if(/^(Kopia|Syncthing) /.test(item.detail))return item.ok?tag('OK','good'):tag('Check','bad')
   return item.ok?tag('Online','good'):tag('Failed','bad')
 }
 function serviceDetails(item){

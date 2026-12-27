@@ -10,7 +10,7 @@ def validate(spec):
     if not isinstance(spec, dict):
         raise ValueError('Expected a service configuration object')
     kind = spec.get('kind', 'http')
-    if kind not in ('minecraft', 'tcp', 'heartbeat', 'http', 'immich', 'jellyfin', 'nextcloud', 'caddy', 'tinsel'):
+    if kind not in ('kopia', 'syncthing', 'minecraft', 'tcp', 'heartbeat', 'http', 'immich', 'jellyfin', 'nextcloud', 'caddy', 'tinsel'):
         raise ValueError('Unknown check kind')
     if kind == 'minecraft':
         if spec.get('edition', 'unknown') not in ('java', 'bedrock', 'unknown'):
@@ -21,7 +21,17 @@ def validate(spec):
         raise ValueError('Edition requires a Minecraft check')
     if type(spec.get('dockerDependent', False)) is not bool:
         raise ValueError('dockerDependent must be a boolean')
-    if kind == 'heartbeat':
+    if kind in ('kopia', 'syncthing'):
+        allowed = {'kind', 'policy', 'maintenance', 'dockerDependent'}
+        allowed.update(('file', 'maxAgeSeconds') if kind == 'kopia' else ('port', 'device', 'folder'))
+        if spec.keys() - allowed or spec.get('policy', 'observe') != 'observe':
+            raise ValueError('Backup and sync checks are observe-only with fixed inputs')
+        if kind == 'syncthing':
+            for key in ('folder', 'device'):
+                value = spec.get(key)
+                if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}', value):
+                    raise ValueError('Set a valid folder and device ID')
+    if kind in ('heartbeat', 'kopia'):
         if spec.get('container') or spec.get('policy', 'observe') != 'observe':
             raise ValueError('Heartbeat is observe-only')
         filename = spec.get('file')

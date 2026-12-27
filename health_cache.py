@@ -10,7 +10,7 @@ CACHE_NAME = 'mcp-health.json'
 MAX_AGE_SECONDS = 90
 MAX_CACHE_BYTES = 65536
 MAX_SERVICES = 256
-_KINDS = ('http', 'tcp', 'heartbeat', 'immich', 'jellyfin', 'nextcloud', 'caddy', 'tinsel', 'minecraft', 'other')
+_KINDS = ('http', 'tcp', 'heartbeat', 'immich', 'jellyfin', 'nextcloud', 'caddy', 'tinsel', 'minecraft', 'kopia', 'syncthing', 'other')
 _LETTERS = ('C:', 'D:')
 _HOST_COUNTS = ('memoryTotal', 'diskTotal', 'diskFree', 'uptimeSeconds')
 _DRIVE_COUNTS = ('disk', 'total', 'free', 'readBps', 'writeBps')
@@ -27,6 +27,25 @@ def _percent(value):
 
 def _bool_or_none(value):
     return value if type(value) is bool else None
+
+
+def _protection(raw, services, key, kind):
+    numbers = [row['id'] for row in services if row['kind'] == kind]
+    if not numbers:
+        return None
+    items = raw.get(key)
+    if not isinstance(items, list) or len(items) != len(numbers):
+        raise ValueError('Invalid protection rows')
+    result = []
+    for number, item in zip(numbers, items):
+        if not isinstance(item, dict) or type(item.get('id')) is not int or item['id'] != number:
+            raise ValueError('Invalid protection service')
+        if kind == 'kopia':
+            result.append(dict(id=number, lastBackup=_count(item.get('lastBackup')),
+                               backupAgeSeconds=_count(item.get('backupAgeSeconds'))))
+        else:
+            result.append(dict(id=number, syncPercent=_percent(item.get('syncPercent'))))
+    return result
 
 
 def _shape(raw):
@@ -59,22 +78,30 @@ def _shape(raw):
     return dict(state='ok', sampledAt=_count(raw.get('sampledAt')), cpuPercent=_percent(raw.get('cpuPercent')),
                 memoryPercent=_percent(raw.get('memoryPercent')),
                 **{key: _count(raw.get(key)) for key in _HOST_COUNTS},
-                drives=exported_drives, services=exported_services, backup=None, sync=None)
+                drives=exported_drives, services=exported_services,
+                backup=_protection(raw, exported_services, 'backup', 'kopia'),
+                sync=_protection(raw, exported_services, 'sync', 'syncthing'))
 
 
 def snapshot(now, vitals, drives, specs, services, incidents):
     """Project already sampled readings into a detached, sanitized snapshot."""
     if len(specs) > MAX_SERVICES:
         raise ValueError('Too many services for the health cache')
-    rows = []
-    for name, spec in specs.items():
+    rows, backup, sync = [], [], []
+    for number, (name, spec) in enumerate(specs.items(), 1):
         reading = services.get(name, {})
         incident = incidents.get(name, {})
+        activity = reading.get('activity', {})
+        if spec.get('kind') == 'kopia':
+            backup.append(dict(id=number, lastBackup=activity.get('lastBackup'),
+                               backupAgeSeconds=activity.get('backupAgeSeconds')))
+        if spec.get('kind') == 'syncthing':
+            sync.append(dict(id=number, syncPercent=activity.get('syncPercent')))
         rows.append(dict(kind=spec.get('kind', 'http'), ok=reading.get('ok'),
                          maintenance=reading.get('maintenance'), ms=reading.get('ms'),
                          outageSeconds=incident.get('outageSeconds'), lastOutageSeconds=incident.get('lastOutageSeconds')))
     uptime = None if vitals.get('uptimeSource') == 'app' else vitals.get('uptimeSeconds')
-    return _shape(dict(vitals, sampledAt=now, services=rows, uptimeSeconds=uptime,
+    return _shape(dict(vitals, sampledAt=now, services=rows, uptimeSeconds=uptime, backup=backup, sync=sync,
                        drives=[dict(drives[letter], letter=letter) for letter in _LETTERS if letter in drives]))
 
 
@@ -112,24 +139,30 @@ def write_health(data_dir, payload):
                 pass
 
 
+def read_bounded(root, path, limit):
+    # Caller supplies a fixed or validated local filename.
+    if _is_link(root.lstat()):
+        raise ValueError('Unsafe or oversized status file')
+    info = path.lstat()
+    if _is_link(info) or not stat.S_ISREG(info.st_mode):
+        raise ValueError('Unsafe or oversized status file')
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
+    with os.fdopen(os.open(path, flags), 'rb') as stream:
+        current = os.fstat(stream.fileno())
+        if not stat.S_ISREG(current.st_mode) or not os.path.samestat(info, current):
+            raise ValueError('Unsafe or oversized status file')
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError('Unsafe or oversized status file')
+    return data
+
+
 def read_health():
     """Read only the fixed cache, withhold malformed or expired snapshots."""
     root = Path(os.environ.get('FROSTBYTE_DATA_DIR', Path(__file__).resolve().parent / '.data'))
     path = root / CACHE_NAME
     try:
-        if _is_link(root.lstat()):
-            return {'state': 'invalid'}
-        info = path.lstat()
-        if _is_link(info) or not stat.S_ISREG(info.st_mode):
-            return {'state': 'invalid'}
-        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
-        with os.fdopen(os.open(path, flags), 'rb') as stream:
-            current = os.fstat(stream.fileno())
-            if not stat.S_ISREG(current.st_mode) or not os.path.samestat(info, current):
-                return {'state': 'invalid'}
-            data = stream.read(MAX_CACHE_BYTES + 1)
-        if len(data) > MAX_CACHE_BYTES:
-            return {'state': 'invalid'}
+        data = read_bounded(root, path, MAX_CACHE_BYTES)
         raw = json.loads(data.decode('utf-8'))
         cleaned = _shape(raw)
         now = int(time.time())

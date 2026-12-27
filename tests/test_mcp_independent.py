@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import health_cache
 from station import Station
 
 
@@ -157,6 +158,22 @@ class McpLoopbackTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(result.isError)
             self.assertEqual(result.structuredContent['state'], 'invalid')
             self.assertNotIn(PRIVATE, result.model_dump_json())
+
+    async def test_protection_summary_by_numeric_id(self):
+        now = int(time.time())
+        specs = {'hidden': {'kind': 'kopia', 'file': PRIVATE}, 'peer': {'kind': 'syncthing', 'device': PRIVATE}}
+        services = {'hidden': dict(ok=True, activity=dict(lastBackup=now - 20, backupAgeSeconds=20, path=PRIVATE)),
+                    'peer': dict(ok=False, activity=dict(syncPercent=100, address=PRIVATE))}
+        payload = health_cache.snapshot(now, {}, {}, specs, services, {})
+        health_cache.write_health(self.root, payload)
+        async with self.sdk() as session:
+            result = await session.call_tool('get_health', {})
+            data = result.structuredContent
+            self.assertEqual(data['backup'], [dict(id=1, lastBackup=now - 20, backupAgeSeconds=20)])
+            self.assertEqual(data['sync'], [dict(id=2, syncPercent=100)])
+            self.assertFalse(data['services'][1]['ok'])
+            self.assertNotIn(PRIVATE, result.model_dump_json())
+            self.assertNotIn(PRIVATE, self.cache.read_text())
 
     async def test_rejects_extra_arguments_and_unlisted_actions(self):
         self.populate_cache()

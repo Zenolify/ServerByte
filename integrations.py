@@ -13,6 +13,7 @@ from threading import Timer
 from urllib.parse import urlsplit
 
 import checks
+import protection
 import minecraft
 
 DEFAULT = {'services': {
@@ -35,7 +36,7 @@ def config(require_file=False):
                 raise ValueError('Invalid label')
             if group == 'services':
                 checks.validate(spec)
-                if spec.get('kind') == 'heartbeat':
+                if spec.get('kind') in ('heartbeat', 'kopia'):
                     continue
             port = spec if group == 'peers' else spec['port']
             if type(port) is not int or not 0 < port < 65536:
@@ -159,6 +160,11 @@ def check(spec):
     started = time.monotonic()
     item = dict(kind=kind, ok=False, ms=None, activity={}, detail='Check failed')
     try:
+        if kind in ('kopia', 'syncthing'):
+            item['detail'] = 'Kopia export unavailable' if kind == 'kopia' else 'Syncthing unavailable'
+            probe = protection.kopia if kind == 'kopia' else protection.syncthing
+            item['ok'], item['detail'], item['activity'] = probe(spec)
+            return item
         if kind == 'minecraft':
             edition = spec.get('edition', 'unknown')
             item['detail'] = {'java': 'Java status unavailable', 'bedrock': 'Bedrock UDP unavailable',

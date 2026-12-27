@@ -12,7 +12,7 @@ When explicitly enabled, the monitor atomically replaces one small `mcp-health.j
 | `cpuPercent`, `memoryPercent`, `memoryTotal`, `uptimeSeconds` | CPU and memory use, physical RAM in bytes, host uptime in seconds. Unsupported readings are null. |
 | `diskTotal`, `diskFree`, `drives` | Data-volume bytes and, on Windows, C: and D: capacity plus mapped physical disk number and read/write bytes per second. Rates need two samples. Shared disks report the same traffic. [Mapping limitations](monitoring.md) apply. |
 | `services` | One-based IDs in configuration order, an allowlisted integration kind, check result, maintenance flag, latency in ms and current/last observed outage seconds. IDs can change after a configuration edit. Null status during scheduled maintenance means no observation. |
-| `backup`, `sync` | Reserved, always null in this version. No Kopia or Syncthing collector is included. Never infer a successful backup or sync from a heartbeat. |
+| `backup`, `sync` | Optional [protection checks](backup-sync.md). Null when unconfigured, otherwise arrays keyed by numeric service ID. Backup reports lastBackup (Unix seconds) and backupAgeSeconds at sample time. Sync reports syncPercent. Missing metrics are null. Check the corresponding service ok flag even at 100%. A recent snapshot cannot establish restorability. |
 
 No service labels, addresses, paths, request bodies, notes, log text, prompts, player information, device identifiers such as serial numbers, or credentials are exported. Even aggregate health can reveal usage patterns. Only use a trusted client. A cloud-backed assistant may send tool results to its provider. The tool offers no file selector, shell, recovery, restart, device control or write operation.
 
