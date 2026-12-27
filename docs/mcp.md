@@ -1,4 +1,4 @@
-# Read-only FrostByte MCP
+# Read-only ServerByte MCP
 
 ## What runs locally
 
@@ -21,16 +21,16 @@ No service labels, addresses, paths, request bodies, notes, log text, prompts, p
 These instructions are for a future, approved local setup. They do not change Windows startup, routing, firewall settings or your live server.
 
 1. Use a private checkout and a test `home.json`. Set the top-level boolean `"exportMcpHealth": true` alongside `"services"`. For a host-only trial use `{"services": {}, "exportMcpHealth": true}`. Don't replace an existing services list. Start the dashboard normally and wait for one sample.
-2. Use a separate Python environment for the reader. If the optional packages are not available, the installation command after approval in that environment is `python -m pip install -r requirements-mcp.txt`. There is no auto-install. Use the same private `FROSTBYTE_DATA_DIR` in both processes if you override the default.
+2. Use a separate Python environment for the reader. If the optional packages are not available, the installation command after approval in that environment is `python -m pip install -r requirements-mcp.txt`. There is no auto-install. Use the same private `SERVERBYTE_DATA_DIR` in both processes if you override the default.
 3. Generate a fresh random token in a password manager, for example 64 random hex characters. Use a unique test token for Inspector. Keep it out of command arguments, URLs, configuration files, screenshots and chat. From the checkout in a second PowerShell terminal with the reader environment active, enter it at the private prompt.
 
 ```powershell
-$secret = Read-Host "Temporary FrostByte MCP token" -AsSecureString
+$secret = Read-Host "Temporary ServerByte MCP token" -AsSecureString
 try {
-    $env:FROSTBYTE_MCP_TOKEN = [System.Net.NetworkCredential]::new("", $secret).Password
+    $env:SERVERBYTE_MCP_TOKEN = [System.Net.NetworkCredential]::new("", $secret).Password
     python mcp_server.py
 } finally {
-    Remove-Item Env:FROSTBYTE_MCP_TOKEN -ErrorAction SilentlyContinue
+    Remove-Item Env:SERVERBYTE_MCP_TOKEN -ErrorAction SilentlyContinue
     $secret.Dispose()
 }
 ```

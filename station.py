@@ -1,7 +1,8 @@
 """Local monitor. Slow probes and outbound messages run outside the database lock."""
 import copy
-import json
 import os
+import json
+from settings_env import setting
 import platform
 import queue
 import sqlite3
@@ -16,6 +17,7 @@ import health_cache
 import host_metrics
 import integrations as io
 import notifications
+from local_files import checked_directory, regular_stat
 
 THEMES = ('winter', 'spring', 'summer', 'autumn', 'city')
 HATS = {'none': 0, 'scarf': 5, 'crown': 20, 'halo': 50}
@@ -41,7 +43,12 @@ class Station:
         self.lock = threading.RLock()
         self.outbox = queue.Queue(maxsize=50)
         self.notifications = notifications.Dispatcher(cfg, self.specs)
-        self.db = sqlite3.connect(pet.data_dir / 'monitor.sqlite3', check_same_thread=False)
+        database = checked_directory(pet.data_dir) / 'monitor.sqlite3'
+        for suffix in ('', '-wal', '-shm', '-journal'):
+            path = database.with_name(database.name + suffix)
+            if os.path.lexists(path):
+                regular_stat(path)
+        self.db = sqlite3.connect(database, check_same_thread=False)
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS samples(t INTEGER, cpu REAL, ram REAL, disk REAL, rx REAL, tx REAL, free INTEGER);
@@ -76,7 +83,7 @@ class Station:
         self.network = [None, None]
         self.docker = 'Checking'
         self.persist = True
-        self.model = os.getenv('FROSTBYTE_OLLAMA_MODEL', '')
+        self.model = setting('OLLAMA_MODEL', '')
         self.last_check = 0
         self._next_cleanup = 0
         self._history_cache = {}
@@ -113,8 +120,8 @@ class Station:
     def event(self, name, title, detail='', alert=False):
         with self.lock:
             self.db.execute('INSERT INTO events VALUES (?,?,?,?)', (int(time.time()), name, title, detail))
-            if alert and os.getenv('FROSTBYTE_DISCORD') and not self.outbox.full():
-                self.outbox.put_nowait(f'Frostbyte · {name} · {title} {detail}')
+            if alert and setting('DISCORD') and not self.outbox.full():
+                self.outbox.put_nowait(f'ServerByte · {name} · {title} {detail}')
             if alert:
                 self.notifications.enqueue(name, title)
 

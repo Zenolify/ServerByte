@@ -71,7 +71,7 @@ class NotificationTests(unittest.TestCase):
         self.assertFalse(self.worker.pending)
         for now in (145, 160, 175, 190):
             station.sample(vitals, {NAME: failed}, now)
-        self.assertEqual(list(self.worker.pending.values()), ['FrostByte | Service 1 is unavailable.'])
+        self.assertEqual(list(self.worker.pending.values()), ['ServerByte | Service 1 is unavailable.'])
         self.worker.pending.clear()
         self.worker.enqueue(NAME, 'Three checks failed')
         self.assertFalse(self.worker.pending)
@@ -120,7 +120,7 @@ class NotificationTests(unittest.TestCase):
         self.assertTrue(smtp.call_args.kwargs['context'].check_hostname)
         client.login.assert_called_once_with('user', 'example-password')
         mail = client.send_message.call_args.args[0]
-        self.assertEqual(mail.get_content().strip(), 'FrostByte | Service 1 is unavailable.')
+        self.assertEqual(mail.get_content().strip(), 'ServerByte | Service 1 is unavailable.')
         self.assertEqual(self.station.snapshot('developer')['events'][0][1:], ('ntfy', 'Delivery failed', ''))
         self.assertFalse(self.worker.pending)
 

@@ -1,5 +1,5 @@
 import json
-import os
+from settings_env import setting
 import shutil
 import sys
 import host_metrics
@@ -8,9 +8,11 @@ import time
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from diagnostics import ReportCache
+from local_files import checked_directory, read_bounded, replace_private
+from outbound import open_without_redirects as urlopen, read_json_response, validate_base_url
 from trigger_recovery import TriggerRecovery
 
 
@@ -162,28 +164,64 @@ def sample_vitals(data_dir, previous_cpu):
     }, current_cpu
 
 
+class DiaryBudget:
+    def __init__(self):
+        self.attempts = deque()
+        self.lock = threading.Lock()
+
+    def claim(self, interval, daily_limit):
+        if not interval or not daily_limit:
+            return False
+        with self.lock:
+            now = time.monotonic()
+            while self.attempts and now - self.attempts[0] >= 24 * 60 * 60:
+                self.attempts.popleft()
+            if len(self.attempts) >= daily_limit:
+                return False
+            if self.attempts and now - self.attempts[-1] < interval:
+                return False
+            self.attempts.append(now)
+            return True
+
+
+_diary_budget = DiaryBudget()
+
+
+def _diary_limit(name, default):
+    try:
+        value = int(setting(name, default))
+    except ValueError:
+        return default
+    return value if value >= 0 else default
+
+
 def write_note(vitals):
     fallback = MOODS[vitals['mood']]
-    base_url = os.environ.get('FROSTBYTE_LLM_BASE_URL', '').rstrip('/')
-    model = os.environ.get('FROSTBYTE_LLM_MODEL')
+    base_url = setting('LLM_BASE_URL', '').rstrip('/')
+    model = setting('LLM_MODEL')
     if not base_url or not model:
         return fallback, 'built-in'
 
     body = {
         'model': model,
         'messages': [
-            {'role': 'system', 'content': 'You are Frostbyte, a tiny companion on a server. Write one playful diary sentence, at most 20 words, based only on the given vitals. Return plain text.'},
+            {'role': 'system', 'content': 'You are ServerByte, a tiny companion on a server. Write one playful diary sentence, at most 20 words, based only on the given vitals. Return plain text.'},
             {'role': 'user', 'content': json.dumps(vitals)},
         ],
     }
     headers = {'Content-Type': 'application/json'}
-    key = os.environ.get('FROSTBYTE_LLM_API_KEY')
+    key = setting('LLM_API_KEY')
     if key:
         headers['Authorization'] = f'Bearer {key}'
     try:
+        validate_base_url(base_url, allow_loopback_http=True)
+        interval = _diary_limit('LLM_MIN_INTERVAL_SECONDS', 900)
+        daily_limit = _diary_limit('LLM_MAX_REQUESTS_PER_DAY', 6)
+        if not _diary_budget.claim(interval, daily_limit):
+            return fallback, 'built-in'
         request = Request(f'{base_url}/chat/completions', data=json.dumps(body).encode(), headers=headers, method='POST')
         with urlopen(request, timeout=5) as response:
-            result = json.load(response)
+            result = read_json_response(response)
         message = result['choices'][0]['message']['content']
         if isinstance(message, str) and message.strip():
             return message.strip()[:220], 'model'
@@ -194,8 +232,9 @@ def write_note(vitals):
 
 class Pet:
     def __init__(self, data_dir):
+        data_dir = checked_directory(data_dir, allow_missing=True)
         data_dir.mkdir(parents=True, exist_ok=True)
-        self.data_dir = data_dir
+        self.data_dir = checked_directory(data_dir)
         self.notes_path = data_dir / 'notes.json'
         self.lock = threading.Lock()
         self.stop = threading.Event()
@@ -216,8 +255,8 @@ class Pet:
 
     def load_notes(self):
         try:
-            notes = json.loads(self.notes_path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
+            notes = json.loads(read_bounded(self.notes_path, 262144).decode('utf-8'))
+        except (OSError, ValueError, RecursionError):
             return []
         if not isinstance(notes, list):
             return []
@@ -394,10 +433,8 @@ class Pet:
                 self.diary_source = source
                 self.notes.appendleft(note)
                 notes = list(self.notes)
-            temporary = self.notes_path.with_suffix('.tmp')
             try:
-                temporary.write_text(json.dumps(notes), encoding='utf-8')
-                temporary.replace(self.notes_path)
+                replace_private(self.notes_path, json.dumps(notes).encode('utf-8'))
             except OSError:
                 # The in-memory diary keeps working if the disk is full.
                 pass

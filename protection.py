@@ -3,6 +3,7 @@ from datetime import datetime
 import http.client
 import json
 import os
+from settings_env import setting
 from pathlib import Path
 import re
 import socket
@@ -10,18 +11,17 @@ import threading
 import time
 from urllib.parse import urlencode
 
-import health_cache
+from checks import STATUS_NAME
+from local_files import read_bounded
 
 
 def kopia(spec):
-    root = Path(os.environ.get('FROSTBYTE_DATA_DIR', Path(__file__).resolve().parent / '.data'))
+    root = Path(setting('DATA_DIR', Path(__file__).resolve().parent / '.data'))
     folder = root / 'status'
-    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}\.json', spec['file']):
+    if not STATUS_NAME.fullmatch(spec['file']):
         raise ValueError
     try:
-        if health_cache._is_link(root.lstat()):
-            raise ValueError
-        data = health_cache.read_bounded(folder, folder / spec['file'], 1024 * 1024)
+        data = read_bounded(folder / spec['file'], 1024 * 1024)
     except FileNotFoundError:
         return False, 'Kopia export missing', {}
     rows = json.loads(data.decode('utf-8-sig'))

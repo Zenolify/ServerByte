@@ -1,8 +1,8 @@
-"""Optional loopback MCP process for FrostByte's cached health summary."""
+"""Optional loopback MCP process for ServerByte's cached health summary."""
 
 import argparse
 import logging
-import os
+from settings_env import setting
 import re
 import secrets
 from typing import Annotated, Literal
@@ -20,7 +20,7 @@ import health_cache
 HOST = '127.0.0.1'
 PORT = 8765
 PATH = '/mcp'
-TOKEN_ENV = 'FROSTBYTE_MCP_TOKEN'
+TOKEN_ENV = 'SERVERBYTE_MCP_TOKEN'
 
 Count = Annotated[int, Field(ge=0, le=2**63 - 1)]
 Percent = Annotated[float, Field(ge=0, le=100)]
@@ -104,7 +104,7 @@ def build_app(token, port=PORT):
     hosts = [f'{name}:{port}' for name in (HOST, 'localhost')]
     origins = [f'http://{host}' for host in hosts]
     server = HealthMCP(
-        'FrostByte', host=HOST, port=port, streamable_http_path=PATH, stateless_http=True,
+        'ServerByte', host=HOST, port=port, streamable_http_path=PATH, stateless_http=True,
         json_response=True, log_level='CRITICAL', max_request_body_size=16_384,
         transport_security=TransportSecuritySettings(allowed_hosts=hosts, allowed_origins=origins),
     )
@@ -143,8 +143,8 @@ def build_app(token, port=PORT):
             status, message = 400, 'Invalid request'
         elif headers.get(b'host') not in allowed_hosts:
             status, message = 421, 'Invalid Host'
-        elif (any(name in headers for name in (b'forwarded', b'x-real-ip', b'cf-connecting-ip'))
-              or any(name.startswith(b'x-forwarded-') for name in headers)
+        elif (any(name in headers for name in (b'forwarded', b'x-real-ip'))
+              or any(name.startswith((b'x-forwarded-', b'cf-')) for name in headers)
               or b'origin' in headers and headers[b'origin'] != b'http://' + headers[b'host']):
             status, message = 403, 'Forbidden'
         else:
@@ -192,13 +192,13 @@ def main():
     parser.add_argument('--port', type=int, default=PORT)
     args = parser.parse_args()
     try:
-        app = build_app(os.environ.get(TOKEN_ENV), args.port)
+        app = build_app(setting('MCP_TOKEN'), args.port)
     except ValueError as exc:
         parser.error(str(exc))
 
     # This is a dedicated process. The SDK may log malformed client request contents.
     logging.disable(logging.CRITICAL)
-    print(f'Starting FrostByte MCP at http://{HOST}:{args.port}{PATH}', flush=True)
+    print(f'Starting ServerByte MCP at http://{HOST}:{args.port}{PATH}', flush=True)
     try:
         uvicorn.run(
             app, host=HOST, port=args.port, proxy_headers=False, access_log=False, ws='none',
@@ -206,7 +206,7 @@ def main():
         )
     except SystemExit as exc:
         if exc.code:
-            raise SystemExit('FrostByte MCP could not start.') from None
+            raise SystemExit('ServerByte MCP could not start.') from None
         raise
 
 

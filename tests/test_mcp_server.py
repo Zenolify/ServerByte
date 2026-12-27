@@ -22,7 +22,7 @@ class McpIngressTests(unittest.IsolatedAsyncioTestCase):
         from mcp_server import build_app
 
         for token in (None, '', 'A' * 31, 'A' * 129, 'A' * 31 + ' '):
-            with self.subTest(length=len(token or '')), self.assertRaisesRegex(ValueError, 'FROSTBYTE_MCP_TOKEN'):
+            with self.subTest(length=len(token or '')), self.assertRaisesRegex(ValueError, 'SERVERBYTE_MCP_TOKEN'):
                 build_app(token)
 
     async def test_rejects_duplicates_and_proxy_origin(self):

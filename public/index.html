@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Frostbyte · Home server</title>
+<title>ServerByte · Home server</title>
 <link rel="stylesheet" href="/style.css">
 <script defer src="/scene.js"></script><script defer src="/app.js"></script>
 </head>
 <body>
 <header><div class="wrap bar">
-<a class="brand" href="#pet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1v22M2 6l20 12M2 18L22 6M8 3l4 4 4-4M8 21l4-4 4 4M2 11l5-2-1-5M22 11l-5-2 1-5M2 13l5 2-1 5M22 13l-5 2 1 5"/></svg>Frostbyte</a>
+<a class="brand" href="#pet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1v22M2 6l20 12M2 18L22 6M8 3l4 4 4-4M8 21l4-4 4 4M2 11l5-2-1-5M22 11l-5-2 1-5M2 13l5 2-1 5M22 13l-5 2 1 5"/></svg>ServerByte</a>
 <nav><a href="#pet">Companion</a><a href="#monitor">Monitor</a><a href="#developer" data-admin>Developer</a></nav>
 <div class="tools"><span id="viewer" class="tag" hidden>Read-only</span><span id="live" class="tag">Connecting</span></div>
 </div></header>
@@ -40,7 +40,7 @@
 <div class="pair" data-admin><article><h2>Power estimate</h2><p id="cost"></p><button class="limits">Edit estimates</button></article><article><h2>Other servers</h2><div id="peers"></div></article></div>
 </section>
 <section id="developer" data-admin hidden>
-<div class="line title"><h1>Developer</h1><div class="tools"><button class="limits">Alert limits</button><a class="button" href="/api/report" download="frostbyte-report.json">Download diagnostics ↓</a></div></div>
+<div class="line title"><h1>Developer</h1><div class="tools"><button class="limits">Alert limits</button><a class="button" href="/api/report" download="serverbyte-report.json">Download diagnostics ↓</a></div></div>
 <article><div class="line"><h2>Recovery</h2><span id="checked"></span></div><p>Three failed checks open an incident. Two passing checks close it. Set container permissions locally in home.json.</p><div id="actions"></div></article>
 <div class="pair">
 <article><h2>Daily report</h2><p id="daily"></p><form id="ask"><input aria-label="Question" name="question" maxlength="500" placeholder="Why is my server slow?"><button class="primary">Ask</button></form><p id="answer" role="status"></p></article>
@@ -48,7 +48,7 @@
 </div>
 <article><div class="line"><h2>Event log</h2><select id="filter" aria-label="Log filter"><option value="all">All events</option><option value="home">Host &amp; services</option><option value="pet">Worker &amp; demo</option></select></div><div id="events"></div></article>
 </section>
-<footer>Frostbyte <span id="system"></span> · Private home monitor</footer>
+<footer>ServerByte <span id="system"></span> · Private home monitor</footer>
 </main>
 <dialog id="preferences" data-admin><form id="prefs">
 <h2>Companion &amp; monitoring</h2>

@@ -3,10 +3,12 @@ import base64
 import http.client
 import json
 import os
+from settings_env import setting
 import re
 import socket
 import ssl
 import subprocess
+import sys
 import time
 from pathlib import Path
 from threading import Timer
@@ -21,10 +23,16 @@ DEFAULT = {'services': {
     'Jellyfin': {'kind': 'jellyfin', 'port': 8096}}}
 HTTP_CHECK_TIMEOUT = 3
 HTTP_CONTENT_LIMIT = 65536
+CONTAINER_NAME = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,120}')
+DOCKER_JSON = '{{json .}}'
+DOCKER_STATE = '{{.State.Status}}'
+DOCKER_INVENTORY = (('ps', '-a', '--format', DOCKER_JSON), ('stats', '--no-stream', '--format', DOCKER_JSON))
+DOCKER_CONTAINER_COMMANDS = (('inspect', '--type', 'container', '--format', DOCKER_STATE),
+                             ('logs', '--tail', '60'), ('start',), ('restart',))
 
 
 def config(require_file=False):
-    path = Path(os.environ.get('FROSTBYTE_CONFIG', Path(__file__).with_name('home.json')))
+    path = Path(setting('CONFIG', Path(__file__).with_name('home.json')))
     cfg = json.loads(path.read_text(encoding='utf-8-sig')) if require_file or path.exists() else DEFAULT
     for option in ('driveHealth', 'exportMcpHealth'):
         if type(cfg.get(option, False)) is not bool:
@@ -48,7 +56,7 @@ def config(require_file=False):
             if policy not in ('observe', 'approve', 'auto') or (policy != 'observe' and not container):
                 raise ValueError('Recovery requires an explicit container binding')
             if container:
-                if container in names or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,120}', container):
+                if container in names or not CONTAINER_NAME.fullmatch(container):
                     raise ValueError('Container names must be valid and unique')
                 names.add(container)
     return cfg
@@ -240,21 +248,34 @@ def check(spec):
 
 
 def docker(*args):
-    result = subprocess.run(['docker', *args], capture_output=True, text=True, errors='replace',
+    if args not in DOCKER_INVENTORY and not (
+            args and args[:-1] in DOCKER_CONTAINER_COMMANDS and isinstance(args[-1], str)
+            and CONTAINER_NAME.fullmatch(args[-1])):
+        raise ValueError('Unsupported Docker request')
+    if sys.platform == 'win32':
+        endpoint = 'npipe:////./pipe/docker_engine'
+    elif sys.platform == 'linux':
+        endpoint = 'unix:///var/run/docker.sock'
+    else:
+        raise OSError('Local Docker endpoint unavailable')
+    # An explicit host takes precedence over the CLI's stored current context.
+    # Clear environment overrides for endpoints, contexts, TLS and config.
+    environment = {key: value for key, value in os.environ.items() if not key.upper().startswith(('DOCKER_', 'SERVERBYTE_', 'FROSTBYTE_', 'TRIGGER_'))
+                   and key.upper() not in ('JELLYFIN_API_KEY', 'IMMICH_API_KEY', 'NEXTCLOUD_AUTH', 'SYNCTHING_API_KEY')}
+    result = subprocess.run(['docker', '--host', endpoint, *args], capture_output=True, text=True, errors='replace',
                             timeout=35 if args[0] in ('start', 'restart') else 8,
-                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), env=environment)
     if result.returncode:
         raise OSError('Docker request failed')
     return result.stdout + (result.stderr if args[0] == 'logs' else '')
 
 
 def containers():
-    fmt = '{{json .}}'
     rows = {s['Names']: dict(status=s['Status'], state=s['State'])
-            for s in map(json.loads, docker('ps', '-a', '--format', fmt).splitlines())}
+            for s in map(json.loads, docker(*DOCKER_INVENTORY[0]).splitlines())}
     if not any(item['state'] in ('running', 'paused', 'restarting') for item in rows.values()):
         return rows
-    for row in map(json.loads, docker('stats', '--no-stream', '--format', fmt).splitlines()):
+    for row in map(json.loads, docker(*DOCKER_INVENTORY[1]).splitlines()):
         if row['Name'] in rows:
             rows[row['Name']].update(cpu=row['CPUPerc'], memory=row['MemUsage'], network=row['NetIO'])
     return rows
@@ -262,7 +283,7 @@ def containers():
 
 def inspect(name):
     # Never send raw logs, container environment variables or mount paths to the client.
-    state = docker('inspect', '--type', 'container', '--format', '{{.State.Status}}', name).strip()
+    state = docker('inspect', '--type', 'container', '--format', DOCKER_STATE, name).strip()
     try:
         lines = docker('logs', '--tail', '60', name).splitlines()
         errors = sum(bool(re.search('error|exception|fatal|failed', line, re.I)) for line in lines)
@@ -273,7 +294,7 @@ def inspect(name):
 
 
 def notify(message):
-    url = urlsplit(os.environ['FROSTBYTE_DISCORD'])
+    url = urlsplit(setting('DISCORD', ''))
     if url.scheme != 'https' or url.netloc != 'discord.com' or not url.path.startswith('/api/webhooks/'):
         raise ValueError('Invalid Discord webhook')
     conn = http.client.HTTPSConnection('discord.com', timeout=5)

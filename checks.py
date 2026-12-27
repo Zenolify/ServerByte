@@ -1,9 +1,14 @@
 """Local check options, daily maintenance windows and job heartbeats."""
 import json
-import os
+from settings_env import setting
 import re
 import time
 from pathlib import Path
+
+from local_files import read_bounded
+
+
+STATUS_NAME = re.compile(r'[A-Za-z0-9_-]{1,64}\.json')
 
 
 def validate(spec):
@@ -35,7 +40,7 @@ def validate(spec):
         if spec.get('container') or spec.get('policy', 'observe') != 'observe':
             raise ValueError('Heartbeat is observe-only')
         filename = spec.get('file')
-        if not isinstance(filename, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}\.json', filename):
+        if not isinstance(filename, str) or not STATUS_NAME.fullmatch(filename):
             raise ValueError('Expected a JSON filename in status/')
         age = spec.get('maxAgeSeconds')
         if type(age) is not int or not 1 <= age <= 31_536_000:
@@ -71,19 +76,18 @@ def paused():
 
 
 def heartbeat(spec):
-    root = Path(os.environ.get('FROSTBYTE_DATA_DIR', Path(__file__).resolve().parent / '.data')) / 'status'
-    path = root / spec['file']
+    root = Path(setting('DATA_DIR', Path(__file__).resolve().parent / '.data')) / 'status'
     try:
-        if root.is_symlink() or path.is_symlink() or not path.is_file():
-            return False, 'Heartbeat missing', {}
-        with path.open('rb') as stream:
-            raw = stream.read(4097)
-        if len(raw) > 4096:
+        filename = spec['file']
+        if not isinstance(filename, str) or not STATUS_NAME.fullmatch(filename):
             raise ValueError
+        raw = read_bounded(root / filename, 4096)
         stamp = json.loads(raw.decode('utf-8-sig'))['updated']
         now = int(time.time())
         if type(stamp) is not int or not 0 < stamp <= now:
             raise ValueError
+    except FileNotFoundError:
+        return False, 'Heartbeat missing', {}
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return False, 'Heartbeat invalid', {}
     fresh = now - stamp <= spec['maxAgeSeconds']

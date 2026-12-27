@@ -58,7 +58,7 @@ def main():
         parser.error('Expected pythonw.exe alongside Python and server.py alongside this generator')
     account = os.environ['USERDOMAIN'] + '\\' + os.environ['USERNAME']
     data = definition(ROOT, pythonw, account, args.boot, args.docker_warmup)
-    path = ROOT / 'FrostByte-startup.xml'
+    path = ROOT / 'ServerByte-startup.xml'
     with path.open('xb') as output:
         output.write(data)
     print(f'Created {path} for review. No task registered.')

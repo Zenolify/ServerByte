@@ -1,4 +1,5 @@
 """Independent regression tests for local monitoring and Windows disk telemetry."""
+import os
 import ctypes
 import json
 import struct
@@ -150,7 +151,7 @@ class CheckTests(unittest.TestCase):
             status = root / 'status'
             status.mkdir()
             heartbeat = status / 'job.json'
-            with patch.dict(checks.os.environ, {'FROSTBYTE_DATA_DIR': directory}):
+            with patch.dict(os.environ, {'FROSTBYTE_DATA_DIR': directory}):
                 checks.validate(spec)
                 self.assertEqual(integrations.check(spec)['detail'], 'Heartbeat missing')
                 with patch.object(checks.time, 'time', return_value=1000):

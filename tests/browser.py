@@ -45,8 +45,8 @@ def monitor_fixture(route, second_drive):
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     config = Path(tmp) / 'home.json'
     config.write_text(json.dumps({'services': {}}))
-    env = {k: v for k, v in os.environ.items() if not k.startswith(('FROSTBYTE_', 'TRIGGER_'))}
-    env.update(FROSTBYTE_CONFIG=str(config), FROSTBYTE_DATA_DIR=tmp)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('SERVERBYTE_', 'FROSTBYTE_', 'TRIGGER_'))}
+    env.update(SERVERBYTE_CONFIG=str(config), SERVERBYTE_DATA_DIR=tmp)
     server = subprocess.Popen([sys.executable, 'server.py', '--port', '0'], env=env,
                               stdout=subprocess.PIPE, text=True)
     try:
@@ -58,6 +58,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.on('pageerror', lambda err: errors.append(str(err)))
         page.on('console', lambda msg: print(msg.text) if msg.type == 'error' else None)
         page.goto(url)
+        expect(page.locator('.brand')).to_have_text('ServerByte')
         expect(page.locator('#greeting')).to_contain_text('Frost')
         for theme in ('spring', 'summer', 'autumn', 'city', 'winter'):
             page.select_option('#theme', theme)
@@ -170,8 +171,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         config = private / 'home.json'
         config.write_text(json.dumps({'services': {}, 'privateAccess': True}))
         password = secrets.token_urlsafe(32)
-        env.update(FROSTBYTE_CONFIG=str(config), FROSTBYTE_DATA_DIR=str(private),
-                   FROSTBYTE_VIEW_PASSWORD=password)
+        env.update(SERVERBYTE_CONFIG=str(config), SERVERBYTE_DATA_DIR=str(private),
+                   SERVERBYTE_VIEW_PASSWORD=password)
         protected = subprocess.Popen([sys.executable, 'server.py', '--port', '0'], env=env,
                                      stdout=subprocess.PIPE, text=True)
         try:

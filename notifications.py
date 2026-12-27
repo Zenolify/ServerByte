@@ -2,7 +2,7 @@
 from collections import OrderedDict
 from email.message import EmailMessage
 import http.client
-import os
+from settings_env import setting
 import re
 import smtplib
 import socket
@@ -24,9 +24,9 @@ SERVICE_ALERT_SUFFIXES = (' failed jobs', ' sync errors', ' certificate expires 
 
 
 def _required(name):
-    value = os.environ.get('FROSTBYTE_' + name, '')
+    value = setting(name, '')
     if not value or any(ord(char) < 32 or ord(char) == 127 for char in value):
-        raise ValueError('Set a valid FROSTBYTE_' + name)
+        raise ValueError('Set a valid SERVERBYTE_' + name)
     return value
 
 
@@ -40,16 +40,16 @@ def _endpoint(prefix):
                 or not parts.path.startswith('/') or parts.path.startswith('//') or parts.port == 0):
             raise ValueError
     except ValueError:
-        raise ValueError('Set a valid HTTPS FROSTBYTE_' + prefix + '_URL') from None
+        raise ValueError('Set a valid HTTPS SERVERBYTE_' + prefix + '_URL') from None
     token = _required(prefix + '_TOKEN')
     if not re.fullmatch(r'[A-Za-z0-9._~+/\-]+=*', token):
-        raise ValueError('Set a valid FROSTBYTE_' + prefix + '_TOKEN')
+        raise ValueError('Set a valid SERVERBYTE_' + prefix + '_TOKEN')
     return parts.hostname, port, parts.path, token
 
 
 def _email_config():
     host = _required('SMTP_HOST')
-    raw_port = os.getenv('FROSTBYTE_SMTP_PORT', '465')
+    raw_port = setting('SMTP_PORT', '465')
     if (not re.fullmatch(r'[A-Za-z0-9.-]{1,253}', host)
             or not re.fullmatch(r'[0-9]{1,5}', raw_port) or not 1 <= int(raw_port) <= 65535):
         raise ValueError('Set a valid SMTP host and port')
@@ -109,7 +109,7 @@ def _post(endpoint, body):
 def _email(endpoint, message):
     host, port, username, password, sender, recipient = endpoint
     mail = EmailMessage()
-    mail['Subject'] = 'FrostByte health alert'
+    mail['Subject'] = 'ServerByte health alert'
     mail['From'], mail['To'] = sender, recipient
     mail.set_content(message)
     with smtplib.SMTP_SSL(host, port, timeout=TIMEOUT, context=ssl.create_default_context()) as client:
@@ -157,7 +157,7 @@ class Dispatcher:
                 self.last.pop((*key[:-1], opposite[title]), None)
             if now - self.last.get(key, -COOLDOWN) < COOLDOWN:
                 return
-            self.pending[key] = 'FrostByte | ' + message
+            self.pending[key] = 'ServerByte | ' + message
             self.pending.move_to_end(key)
             if not recovery:
                 self.last[key] = now

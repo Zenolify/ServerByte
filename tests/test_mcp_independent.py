@@ -1,4 +1,4 @@
-"""End-to-end FrostByte MCP checks over the official SDK and disposable loopback."""
+"""End-to-end ServerByte MCP checks over the official SDK and disposable loopback."""
 import importlib.util
 import json
 import secrets

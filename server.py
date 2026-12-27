@@ -1,14 +1,19 @@
 import argparse
 import base64
 import hmac
+import io
+import ipaddress
+import math
 import re
 import json
 import os
+from settings_env import setting
 import socket
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from time import monotonic
 from urllib.parse import urlsplit, parse_qs
 
 import integrations
@@ -21,16 +26,46 @@ ROOT = Path(__file__).resolve().parent
 PUBLIC = ROOT / 'public'
 
 
+class FailedAuth:
+    # Track local and private access separately. Proxied requests can share
+    # a socket address and forwarded headers cannot establish identity.
+    limit = 12
+    window_seconds = 30
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.failures = 0
+        self.expires = 0
+
+    def check(self, access, header):
+        if not header:
+            return None, 0
+        with self.lock:
+            now = monotonic()
+            if now >= self.expires:
+                self.failures = 0
+            if self.failures >= self.limit:
+                return None, math.ceil(self.expires - now)
+            role = access.role(header)
+            if role is None:
+                if self.failures == 0:
+                    self.expires = now + self.window_seconds
+                self.failures += 1
+            return role, 0
+
+
 class Access:
     """Authenticate every request when private viewing is enabled, including assets."""
     def __init__(self, cfg):
         enabled = cfg.get('privateAccess', False)
         self.host = cfg.get('privateHost')
         self.viewer = self.admin = None
+        self.local_failures = FailedAuth()
+        self.private_failures = FailedAuth()
         if type(enabled) is not bool:
             raise ValueError('privateAccess must be a boolean')
-        viewer = os.getenv('FROSTBYTE_VIEW_PASSWORD')
-        admin = os.getenv('FROSTBYTE_ADMIN_PASSWORD')
+        viewer = setting('VIEW_PASSWORD')
+        admin = setting('ADMIN_PASSWORD')
         if not enabled:
             if 'privateHost' in cfg or viewer is not None or admin is not None:
                 raise ValueError('Set privateAccess to true before configuring dashboard access')
@@ -66,7 +101,35 @@ class Access:
         return None
 
 
+class RequestReader(io.RawIOBase):
+    """Limit the total time allowed to send one HTTP request."""
+
+    def __init__(self, connection, idle_timeout, request_timeout):
+        super().__init__()
+        self.connection = connection
+        self.idle_timeout = idle_timeout
+        self.deadline = monotonic() + request_timeout
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        remaining = self.deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        self.connection.settimeout(min(self.idle_timeout, remaining))
+        return self.connection.recv_into(buffer)
+
+
 class Handler(SimpleHTTPRequestHandler):
+    timeout = 5
+    request_timeout = 15
+
+    def setup(self):
+        super().setup()
+        self.rfile.close()
+        self.rfile = io.BufferedReader(RequestReader(self.connection, self.timeout, self.request_timeout))
+
     def __init__(self, *args, pet, access, **kwargs):
         self.access = access
         self.pet = pet
@@ -101,7 +164,10 @@ class Handler(SimpleHTTPRequestHandler):
         origins = self.headers.get_all('Origin', [])
         sites = self.headers.get_all('Sec-Fetch-Site', [])
         if (self.headers.get_all('Host') != [host]
-                or (not private and host not in (f'127.0.0.1:{port}', f'localhost:{port}'))
+                or (private and self.access.viewer is None)
+                or (not private and (
+                    not ipaddress.ip_address(self.client_address[0]).is_loopback
+                    or host not in (f'127.0.0.1:{port}', f'localhost:{port}')))
                 or not self.path.startswith('/') or self.headers.defects
                 or len(self.headers.get_all('Authorization', [])) > 1
                 or sites and sites not in (['same-origin'], ['none'])
@@ -110,10 +176,20 @@ class Handler(SimpleHTTPRequestHandler):
                        for h in self.headers)):
             self.send_error(403)
             return False
-        role = self.access.role(self.headers.get('Authorization', ''))
+        if self.access.viewer is None:
+            role, retry = 'admin', 0
+        else:
+            failures = self.access.private_failures if private else self.access.local_failures
+            role, retry = failures.check(self.access, self.headers.get('Authorization', ''))
+        if retry:
+            self.send_response(429)
+            self.send_header('Retry-After', str(retry))
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return False
         if role is None:
             self.send_response(401)
-            self.send_header('WWW-Authenticate', 'Basic realm="FrostByte"')
+            self.send_header('WWW-Authenticate', 'Basic realm="ServerByte"')
             self.send_header('Content-Length', '0')
             self.end_headers()
             return False
@@ -205,10 +281,16 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(self.pet.start_demo())
         elif path in ('/api/settings', '/api/ask', '/api/recover'):
             try:
-                length = int(self.headers.get('Content-Length', '0'))
+                lengths = self.headers.get_all('Content-Length', [])
+                if len(lengths) != 1 or self.headers.get('Transfer-Encoding') is not None:
+                    raise ValueError('Send a small JSON object with a content length')
+                length = int(lengths[0])
                 if not 0 < length <= 4096 or self.headers.get_content_type() != 'application/json':
                     raise ValueError('Send a small JSON object')
-                body = json.loads(self.rfile.read(length))
+                raw = self.rfile.read(length)
+                if len(raw) != length:
+                    raise ValueError('Incomplete request body')
+                body = json.loads(raw)
                 if not isinstance(body, dict):
                     raise ValueError('Expected an object')
                 station = self.pet.station
@@ -230,6 +312,33 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 class DashboardServer(ThreadingHTTPServer):
+    max_connections = 16
+    request_queue_size = 16
+
+    def __init__(self, *args, **kwargs):
+        self.slots = threading.BoundedSemaphore(self.max_connections)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+    def handle_error(self, request, client_address):
+        # Handler exceptions can include raw request data.
+        pass
+
     def server_bind(self):
         if os.name == 'nt':
             # Windows SO_REUSEADDR can allow a second server on an active port.
@@ -239,7 +348,7 @@ class DashboardServer(ThreadingHTTPServer):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Run the Frostbyte snow globe.')
+    parser = argparse.ArgumentParser(description='Run the ServerByte snow globe.')
     parser.add_argument('--host', default='127.0.0.1', choices=['127.0.0.1'])
     parser.add_argument('--port', type=int, default=8000)
     parser.add_argument('--note-interval', type=int, default=60)
@@ -251,9 +360,10 @@ def main():
     if args.note_interval < 1:
         parser.error('--note-interval must be at least one second')
 
-    cfg = integrations.config(require_file=args.require_config)
+    config_requested = args.require_config or setting('CONFIG') is not None
+    cfg = integrations.config(require_file=config_requested)
     access = Access(cfg)
-    pet = Pet(Path(os.environ.get('FROSTBYTE_DATA_DIR', ROOT / '.data')))
+    pet = Pet(Path(setting('DATA_DIR', ROOT / '.data')))
     pet.station = Station(pet, cfg, docker_warmup=args.docker_warmup)
     with DashboardServer((args.host, args.port), partial(Handler, pet=pet, access=access)) as server:
         threading.Thread(target=pet.sample_loop, args=(pet.station.pulse,), daemon=True).start()
@@ -262,7 +372,7 @@ def main():
         threading.Thread(target=pet.note_loop, args=(args.note_interval,), daemon=True).start()
         if pet.trigger.key:
             threading.Thread(target=pet.trigger.run_loop, daemon=True).start()
-        print(f'Frostbyte is listening at http://{args.host}:{server.server_port}', flush=True)
+        print(f'ServerByte is listening at http://{args.host}:{server.server_port}', flush=True)
         try:
             server.serve_forever(poll_interval=2)
         except KeyboardInterrupt:

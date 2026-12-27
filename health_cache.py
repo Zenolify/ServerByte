@@ -1,10 +1,11 @@
 """Bounded, privacy-filtered handoff from the monitor to the optional MCP server."""
 import json
 import os
+from settings_env import setting
 from pathlib import Path
-import stat
-import tempfile
 import time
+
+from local_files import read_bounded, replace_private
 
 CACHE_NAME = 'mcp-health.json'
 MAX_AGE_SECONDS = 90
@@ -110,64 +111,24 @@ def snapshot(now, vitals, drives, specs, services, incidents):
                        drives=[dict(drives[letter], letter=letter) for letter in _LETTERS if letter in drives]))
 
 
-def _is_link(info):
-    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
-
-
 def write_health(data_dir, payload):
     """Replace the snapshot atomically. A cache error must not stop monitoring."""
     target = data_dir / CACHE_NAME
-    temporary = None
     try:
-        if _is_link(data_dir.lstat()):
-            return
-        try:
-            info = target.lstat()
-            if _is_link(info) or not stat.S_ISREG(info.st_mode):
-                return
-        except FileNotFoundError:
-            pass
         data = json.dumps(_shape(payload), allow_nan=False, separators=(',', ':')).encode('utf-8')
         if len(data) > MAX_CACHE_BYTES:
             return
-        with tempfile.NamedTemporaryFile(dir=data_dir, prefix='.mcp-health-', delete=False) as stream:
-            temporary = Path(stream.name)
-            stream.write(data)
-        temporary.replace(target)
+        replace_private(target, data)
     except (OSError, ValueError):
         pass
-    finally:
-        if temporary is not None:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-
-def read_bounded(root, path, limit):
-    # Caller supplies a fixed or validated local filename.
-    if _is_link(root.lstat()):
-        raise ValueError('Unsafe or oversized status file')
-    info = path.lstat()
-    if _is_link(info) or not stat.S_ISREG(info.st_mode):
-        raise ValueError('Unsafe or oversized status file')
-    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
-    with os.fdopen(os.open(path, flags), 'rb') as stream:
-        current = os.fstat(stream.fileno())
-        if not stat.S_ISREG(current.st_mode) or not os.path.samestat(info, current):
-            raise ValueError('Unsafe or oversized status file')
-        data = stream.read(limit + 1)
-    if len(data) > limit:
-        raise ValueError('Unsafe or oversized status file')
-    return data
 
 
 def read_health():
     """Read only the fixed cache, withhold malformed or expired snapshots."""
-    root = Path(os.environ.get('FROSTBYTE_DATA_DIR', Path(__file__).resolve().parent / '.data'))
+    root = Path(setting('DATA_DIR', Path(__file__).resolve().parent / '.data'))
     path = root / CACHE_NAME
     try:
-        data = read_bounded(root, path, MAX_CACHE_BYTES)
+        data = read_bounded(path, MAX_CACHE_BYTES)
         raw = json.loads(data.decode('utf-8'))
         cleaned = _shape(raw)
         if cleaned['state'] == 'stale':
