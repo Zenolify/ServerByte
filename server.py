@@ -154,6 +154,7 @@ class Handler(SimpleHTTPRequestHandler):
         return dict(readOnly=True, vitals=pet['vitals'], pokes=pet['pokes'], notes=[],
                     recovery={'resting': pet['recovery']['resting']}, services=services, settings=settings,
                     progress=state['progress'], system=state['system'], alerts=state['alerts'],
+                    unconfirmedAlerts=state['unconfirmedAlerts'],
                     persisted=state['persisted'], lastCheck=state['lastCheck'], network=state.get('network', []),
                     drives=state.get('drives', {}), containers={}, peers={}, docker='Unavailable')
 
@@ -165,11 +166,14 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_error(400)
                 return
             if self.viewer:
-                self.send_json(self.viewer_state(view))
-                return
-            if view in ('monitor', 'all'):
-                self.pet.station.request_inventory()
-            self.send_json({**self.pet.snapshot(), **self.pet.station.snapshot(view)})
+                state = self.viewer_state(view)
+            else:
+                if view in ('monitor', 'all'):
+                    self.pet.station.request_inventory()
+                state = {**self.pet.snapshot(), **self.pet.station.snapshot(view)}
+            if not state['vitals']['hostFresh'] and 'network' in state:
+                state['network'] = [None, None]
+            self.send_json(state)
         elif path == '/api/summary':
             v = self.pet.current_vitals()
             self.send_json(dict(cpu=v['cpuPercent'], ram=v['memoryPercent'], disk=v['diskPercent'],

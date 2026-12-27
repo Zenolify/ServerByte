@@ -10,6 +10,15 @@ import tempfile
 from playwright.sync_api import sync_playwright, expect
 
 
+def stale_host(route):
+    response = route.fetch()
+    data = response.json()
+    data['vitals'].update(hostFresh=False, cpuPercent=None, memoryPercent=None, diskPercent=None,
+                          memoryTotal=None, diskFree=None, uptimeSeconds=None)
+    data['alerts'] = data['unconfirmedAlerts'] = ['D: drive failure predicted']
+    route.fulfill(response=response, json=data)
+
+
 def monitor_fixture(route, second_drive):
     response = route.fetch()
     data = response.json()
@@ -185,6 +194,17 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             for selector in ('#containers', '#peers', '#cost'):
                 expect(page.locator(selector)).to_be_hidden()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.route('**/api/state?view=pet', stale_host)
+            page.click('nav a[href="#pet"]')
+            expect(page.locator('#warning')).to_contain_text('Host readings unavailable or stale')
+            expect(page.locator('#warning')).to_contain_text('D: drive failure predicted (awaiting reading)')
+            expect(page.locator('#eyebrow')).to_contain_text('UPTIME UNKNOWN')
+            expect(page.locator('#mood')).to_have_text('Waiting for host readings')
+            expect(page.locator('#cards .metric').first).to_have_text('—')
+            page.unroute('**/api/state?view=pet', stale_host)
+            page.reload()
+            expect(page.locator('#live')).to_contain_text('Connected')
+            expect(page.locator('#warning')).to_be_hidden()
             assert all(method == 'GET' and '/api/diagnostics' not in path for method, path in requests)
             assert not errors, errors
             print('Authenticated mobile viewer passed.')

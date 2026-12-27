@@ -49,6 +49,8 @@ def _protection(raw, services, key, kind):
 
 
 def _shape(raw):
+    if raw == {'state': 'stale'}:
+        return {'state': 'stale'}
     if not isinstance(raw, dict):
         raise ValueError('Invalid cache')
     drives, services = raw.get('drives'), raw.get('services')
@@ -85,6 +87,9 @@ def _shape(raw):
 
 def snapshot(now, vitals, drives, specs, services, incidents):
     """Project already sampled readings into a detached, sanitized snapshot."""
+    # Never give a frozen host sample a new timestamp just because services responded.
+    if vitals.get('hostFresh') is False:
+        return {'state': 'stale'}
     if len(specs) > MAX_SERVICES:
         raise ValueError('Too many services for the health cache')
     rows, backup, sync = [], [], []
@@ -165,6 +170,8 @@ def read_health():
         data = read_bounded(root, path, MAX_CACHE_BYTES)
         raw = json.loads(data.decode('utf-8'))
         cleaned = _shape(raw)
+        if cleaned['state'] == 'stale':
+            return cleaned
         now = int(time.time())
         stamp = cleaned['sampledAt']
         if raw != cleaned or stamp is None or not 0 < stamp <= now:

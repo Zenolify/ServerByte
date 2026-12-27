@@ -10,6 +10,12 @@ Rates show as unavailable on the first sample, after counter resets or long gaps
 
 Optional sensor polling is **off by default**. Add `"driveHealth": true` at the top level of home.json to request Windows [temperature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddstor/ns-ntddstor-_storage_temperature_data_descriptor) and [failure prediction](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddstor/ni-ntddstor-ioctl_storage_predict_failure) once per mapped disk every five minutes. Queries may wake a sleeping drive. These are the first sensor and a yes/no driver prediction, sometimes backed by SMART. Driver support and access vary. No prediction guarantees disk health. Unsupported readings stay unavailable. Raw SMART data never goes to the dashboard. A predicted failure raises an alert without initiating recovery.
 
+## Missing readings and alert recovery
+
+Host readings normally refresh every second. A failed sample immediately hides the numbers. If sampling stalls for more than ten seconds, the dashboard also marks the host readings unavailable. The sampler retries after transient errors with a delay capped at five seconds. Service checks can continue while host readings are unavailable. The watchdog withholds pulses and the next MCP export reports stale.
+
+An active warning marked **awaiting reading** means FrostByte has lost evidence about that condition. Missing CPU, RAM, storage, drive failure prediction, job, sync or certificate readings cannot generate a cleared message. A valid reading must confirm recovery. Check the source if this persists, especially when a drive disappears or an integration loses credentials. Active warnings survive a restart while their sources remain configured. The absence of a warning on a never-observed sensor says nothing about its health.
+
 ## Configure checks
 
 Keep existing services and add the desired entries under `services` in home.json. Restart FrostByte after editing. This example shows the complete shape. Choose ports and paths that correspond to your own local services.

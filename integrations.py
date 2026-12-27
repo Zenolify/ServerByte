@@ -66,6 +66,15 @@ def request(port, path, headers=None, data=None, timeout=3):
         conn.close()
 
 
+def _error_count(value):
+    # Never coerce false, a fraction or a missing measurement into zero errors.
+    if isinstance(value, str) and re.fullmatch(r'[0-9]+', value):
+        value = int(value)
+    if type(value) is not int or value < 0:
+        raise ValueError('Invalid error count')
+    return value
+
+
 def activity(kind, port, spec):
     values = {}
     if kind == 'jellyfin' and os.getenv('JELLYFIN_API_KEY'):
@@ -79,8 +88,10 @@ def activity(kind, port, spec):
         if spec.get('jobsPath'):
             try:
                 jobs = json.loads(request(port, spec['jobsPath'], headers))
-                for tag in ('failed', 'active'):
-                    values[tag + 'Jobs'] = sum(int(j['jobCounts'][tag]) for j in jobs.values())
+                if not isinstance(jobs, dict) or not jobs:
+                    raise ValueError('Missing job metrics')
+                values.update({tag + 'Jobs': sum(_error_count(j['jobCounts'][tag]) for j in jobs.values())
+                               for tag in ('failed', 'active')})
             except Exception:
                 values['jobsUnavailable'] = True
     if kind == 'nextcloud':
@@ -91,7 +102,7 @@ def activity(kind, port, spec):
             values['storageBytes'] = int(obj['ocs']['data']['quota']['used'])
         if spec.get('syncStatusFile'):
             data = json.loads(Path(spec['syncStatusFile']).read_text(encoding='utf-8-sig'))
-            values.update(lastSync=int(data['updated']), syncFailures=int(data['failures']))
+            values.update(lastSync=int(data['updated']), syncFailures=_error_count(data['failures']))
     return values
 
 

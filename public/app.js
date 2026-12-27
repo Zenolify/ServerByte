@@ -30,6 +30,7 @@ function toast(msg){
 }
 function mode(s){
   const items=Object.values(s.services),v=s.vitals,o=s.settings
+  if(v.hostFresh===false)return ['warn','Waiting for host readings']
   if(items.some(i=>i.busy||i.incident.acted&&i.incident.since&&i.incident.until>Date.now()/1000+240))return ['fix','Checking recovery']
   if(v.cpuPercent>=o.cpu)return ['cpu','Working hard']
   if(v.memoryPercent>=o.ram)return ['ram','Memory is filling up']
@@ -95,7 +96,9 @@ function driveRow(letter,drive){
 function render(){
   const s=state,v=s.vitals,o=s.settings,p=s.progress,services=Object.entries(s.services)
   const stale=s.lastCheck&&Date.now()/1000-s.lastCheck>90
-  const warnings=[...s.alerts,...services.filter(([,i])=>i.incident.since).map(([n])=>n+' incident')]
+  const pending=new Set(s.unconfirmedAlerts)
+  const warnings=[...s.alerts.map(a=>pending.has(a)?a+' (awaiting reading)':a),...services.filter(([,i])=>i.incident.since).map(([n])=>n+' incident')]
+  if(v.hostFresh===false)warnings.unshift('Host readings unavailable or stale')
   if(!s.persisted)warnings.push('History write failed')
   if(stale)warnings.push('Service checks are stale')
   $('warning').hidden=!warnings.length
@@ -107,7 +110,7 @@ function render(){
   if(page==='pet'){
     const [action,mood]=mode(s)
     if(document.activeElement!==$('theme'))$('theme').value=o.theme
-    $('eyebrow').textContent=s.system.toUpperCase()+'  /  UP '+age(v.uptimeSeconds).toUpperCase()
+    $('eyebrow').textContent=s.system.toUpperCase()+'  /  '+(v.uptimeSeconds==null?'UPTIME UNKNOWN':'UP '+age(v.uptimeSeconds).toUpperCase())
     $('greeting').textContent=o.name+'’s '+({winter:'snow village',spring:'blossom garden',summer:'beach',autumn:'woodland',city:'server room'})[o.theme]
     $('mood').textContent=mood
     $('level').textContent='Lv '+(1+Math.floor(p.xp/60))+' · '+p.xp+' XP'

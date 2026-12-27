@@ -147,6 +147,20 @@ class AccessTests(unittest.TestCase):
                 self.assertEqual(self.request('POST', route, auth=auth, origin=self.origin, payload={})[0], 403)
         self.assertEqual(self.pet.snapshot()['pokes'], 0)
 
+    def test_frozen_host_is_unavailable_to_admin_viewer_and_peers(self):
+        self.start({'privateAccess': True})
+        self.pet._host_sample_at -= 60
+        self.pet.station.network = [100, 200]
+        for auth in (basic('viewer', VIEW), basic('admin', ADMIN)):
+            status, _, body = self.request('GET', '/api/state?view=pet', auth=auth)
+            self.assertEqual(status, 200)
+            data = json.loads(body)
+            self.assertFalse(data['vitals']['hostFresh'])
+            self.assertIsNone(data['vitals']['diskFree'])
+            self.assertEqual(data['network'], [None, None])
+            summary = json.loads(self.request('GET', '/api/summary', auth=auth)[2])
+            self.assertEqual(summary, dict(cpu=None, ram=None, disk=None, services=0))
+
     def test_admin_requires_loopback_host_and_same_origin_for_writes(self):
         self.start({'privateAccess': True, 'privateHost': PRIVATE_HOST})
         auth = basic('admin', ADMIN)

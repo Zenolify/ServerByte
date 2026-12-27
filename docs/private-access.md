@@ -50,7 +50,7 @@ Delivery runs outside the monitor lock with five-second socket timeouts. DNS and
 
 A powered-off machine cannot send its own alert. Use an authenticated receiver on another machine with independent power, connectivity and its own alert path. The receiver should reject invalid tokens, record arrival time, and alert once after several missed intervals (for example five minutes at the 60-second default). Confirm the first pulse and configure a recovery notice. Mute planned host downtime on that receiver.
 
-`watchdogIntervalSeconds` accepts 60 through 86400. Pulses require a monitor sample less than 90 seconds old and working history persistence. They continue during individual service failures and maintenance. A missing pulse can reflect host failure, a stalled monitor, bad credentials or network loss. This is separate from local file heartbeat checks. FrostByte provides the sender only.
+`watchdogIntervalSeconds` accepts 60 through 86400. Pulses require a monitor sample less than 90 seconds old, a successful host reading within ten seconds and working history persistence. They continue during individual service failures and maintenance. A missing pulse can reflect host failure, a stalled monitor, bad credentials or network loss. This is separate from local file heartbeat checks. FrostByte provides the sender only.
 
 ## Windows verification checklist
 

@@ -21,6 +21,13 @@ THEMES = ('winter', 'spring', 'summer', 'autumn', 'city')
 HATS = {'none': 0, 'scarf': 5, 'crown': 20, 'halo': 50}
 DEFAULTS = dict(name='Frost', theme='winter', hat='none', cpu=85, ram=90, disk=85, watts=0, tariff=0)
 DAY = 86400
+HOST_ALERTS = ('cpu', 'ram', 'disk')
+SMART_ALERT = ' drive failure predicted'
+SERVICE_ALERTS = (
+    ('failedJobs', ' failed jobs', 'immich', 'jobsPath'),
+    ('syncFailures', ' sync errors', 'nextcloud', 'syncStatusFile'),
+    ('certificateDays', ' certificate expires soon', 'caddy', None),
+)
 
 
 class Station:
@@ -54,7 +61,18 @@ class Station:
         self.daily = self.read('daily', None)
         self.services, self.peers, self.containers = {}, {}, {}
         self.busy = set()
-        self.alerts = []
+        saved_alerts = self.read('alerts', [])
+        configured = {key.upper() for key in HOST_ALERTS}
+        if self.drive_sampler.sensors:
+            configured.update(letter + SMART_ALERT for letter in ('C:', 'D:'))
+        configured.update(name + suffix for name, spec in self.specs.items()
+                          for _, suffix, kind, option in SERVICE_ALERTS
+                          if spec.get('kind') == kind and (option is None or spec.get(option)))
+        self.alerts = [alert for alert in saved_alerts if alert in configured]
+        self.unconfirmed_alerts = self.alerts.copy()
+        if self.alerts != saved_alerts:
+            with self.db:
+                self.save('alerts')
         self.network = [None, None]
         self.docker = 'Checking'
         self.persist = True
@@ -200,35 +218,54 @@ class Station:
             self.last_check = now
             if volumes is not None:
                 self.drives = volumes
-            values = [vitals[k] for k in ('cpuPercent', 'memoryPercent', 'diskPercent')]
-            alerts = [k.upper() for k, v in zip(('cpu', 'ram', 'disk'), values)
-                      if v is not None and v >= self.settings[k]]
-            for letter, drive in self.drives.items():
-                if drive.get('failurePredicted'):
-                    alerts.append(letter + ' drive failure predicted')
+            values = [vitals.get(k) for k in ('cpuPercent', 'memoryPercent', 'diskPercent')]
+            values = [value if type(value) in (int, float) and 0 <= value <= 100 else None for value in values]
+            evidence = {key.upper(): value >= self.settings[key] for key, value in zip(HOST_ALERTS, values)
+                        if value is not None}
+            for letter, drive in (volumes or {}).items():
+                predicted = (drive or {}).get('failurePredicted')
+                if type(predicted) is bool:
+                    evidence[letter + SMART_ALERT] = predicted
             for name, item in readings.items():
                 if checks.scheduled(self.specs[name], now):
                     item = readings[name] = checks.paused()
                 self.observe(name, item, now)
                 if item['ok'] is None:
-                    # Skipping an observation cannot establish that a prior warning cleared.
-                    for suffix in (' failed jobs', ' sync errors', ' certificate expires soon'):
-                        if name + suffix in self.alerts:
-                            alerts.append(name + suffix)
                     continue
                 self.db.execute('INSERT INTO checks VALUES (?,?,?,?)', (now, name, item['ok'], item['ms']))
-                activity = item['activity']
-                prior = self.services.get(name, {}).get('activity', {})
+                activity = item.get('activity') or {}
+                prior = self.services.get(name, {}).get('activity') or {}
                 if 'assets' in activity:
                     activity['newAssets'] = max(0, activity['assets'] - prior.get('assets', activity['assets']))
-                for key, label in [('failedJobs', 'failed jobs'), ('syncFailures', 'sync errors')]:
-                    if activity.get(key):
-                        alerts.append(name + ' ' + label)
-                if activity.get('certificateDays', 99) <= 14:
-                    alerts.append(name + ' certificate expires soon')
-            for alert in set(alerts) ^ set(self.alerts):
-                self.event(alert, 'Needs attention' if alert in alerts else 'Cleared', alert=True)
-            self.services, self.alerts = readings, alerts
+                if item.get('maintenance'):
+                    continue
+                for key, suffix, _, _ in SERVICE_ALERTS:
+                    value = activity.get(key)
+                    if type(value) is not int or (key == 'failedJobs' and activity.get('jobsUnavailable')):
+                        continue
+                    if key == 'certificateDays':
+                        warning = value <= 14
+                    elif value >= 0:
+                        warning = value > 0
+                    else:
+                        continue
+                    # A certificate may still be expiring when the HTTP request fails.
+                    if warning or item['ok'] is True:
+                        evidence[name + suffix] = warning
+            active = dict.fromkeys(self.alerts)
+            for alert, warning in evidence.items():
+                if warning and alert not in active:
+                    active[alert] = None
+                    self.event(alert, 'Needs attention', alert=True)
+                elif not warning and alert in active:
+                    del active[alert]
+                    self.event(alert, 'Cleared', alert=True)
+            alerts = list(active)
+            if self.alerts != alerts or not self.persist:
+                self.alerts = alerts
+                self.save('alerts')
+            self.unconfirmed_alerts = [alert for alert in alerts if alert not in evidence]
+            self.services = readings
             p = self.progress
             elapsed = now - p['last']
             good = (not alerts and None not in values and all(v['ok'] for v in readings.values()))
@@ -237,6 +274,10 @@ class Station:
             if good:
                 p['xp'] += max(0, p['streak'] // 60 - old // 60)
             p['last'] = now
+            if vitals.get('hostFresh') is False:
+                self.network = [None, None]
+                self._network_previous = None
+                self._network_at = 0
             self.db.execute('INSERT INTO samples VALUES (?,?,?,?,?,?,?)', (now, *values, *self.network, vitals['diskFree']))
             self.save('progress')
             self.save('incidents')
@@ -290,7 +331,8 @@ class Station:
                                       eligible=self.eligible(name, time.time(), True),
                                       incident=self.incidents.get(name, {}))
             data = dict(services=services, settings=self.settings, progress=self.progress,
-                        alerts=self.alerts, hats=HATS, system=platform.system(),
+                        alerts=self.alerts, unconfirmedAlerts=self.unconfirmed_alerts,
+                        hats=HATS, system=platform.system(),
                         lastCheck=self.last_check, persisted=self.persist)
             if view in ('all', 'pet'):
                 self._watch_until = time.monotonic() + 10
@@ -306,7 +348,7 @@ class Station:
         with self.lock:
             start = int(time.time()) - DAY
             peaks = self.db.execute('SELECT max(cpu),max(ram),max(disk) FROM samples WHERE t>=?', (start,)).fetchone()
-            first = self.db.execute('SELECT free FROM samples WHERE t>=? ORDER BY t LIMIT 1', (start,)).fetchone()
+            first = self.db.execute('SELECT free FROM samples WHERE t>=? AND free IS NOT NULL ORDER BY t LIMIT 1', (start,)).fetchone()
             recent = self.db.execute('SELECT name,title FROM events WHERE t>=? ORDER BY rowid DESC LIMIT 5',
                                      (start,)).fetchall()
             checks = self._availability(start)
@@ -314,7 +356,7 @@ class Station:
         labels = ('CPU', 'RAM', 'disk')
         summary = 'Last 24h peaks · ' + ', '.join(k + ' ' + (f'{v:g}%' if v is not None else 'n/a')
                                                   for k, v in zip(labels, peaks))
-        if first:
+        if first and now['diskFree'] is not None:
             summary += f". Disk usage change {(first[0] - now['diskFree']) / 1e9:+.2f} GB."
         summary += ' ' + ' '.join(f"{k} passed {v['percent']}% of {v['count']} checks." for k, v in checks.items())
         summary += ' ' + ' · '.join(' '.join(row) for row in recent)
@@ -377,6 +419,8 @@ class Station:
                 self.pet.stop.wait(10)
 
     def _watchdog_fresh(self):
+        if not self.pet.host_fresh():
+            return False
         with self.lock:
             return self.persist and bool(self.last_check) and 0 <= time.time() - self.last_check < 90
 

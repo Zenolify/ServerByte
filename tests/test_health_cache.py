@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import health_cache
 import integrations
-from pet import sample_vitals
+from pet import Pet, sample_vitals
 from station import Station
 
 
@@ -24,6 +24,48 @@ class HealthCacheTests(unittest.TestCase):
         self.path = self.data / health_cache.CACHE_NAME
         self.vitals = dict(cpuPercent=5, memoryPercent=33.5, memoryTotal=12000, diskPercent=20,
                            diskTotal=200, diskFree=160, uptimeSeconds=900, token='secret hidden')
+
+    def test_failed_host_sample_stops_pulses_and_invalidates_cache_until_recovery(self):
+        pet = Pet(self.data)
+        station = Station(pet, dict(exportMcpHealth=True, services={'Example': {'kind': 'tcp', 'port': 1}}))
+        self.addCleanup(station.db.close)
+        reading = {'Example': dict(ok=True, ms=1, detail='Online', activity={})}
+
+        def tick():
+            station.sample(pet.current_vitals(), reading, 1000)
+
+        tick()
+        self.assertTrue(station._watchdog_fresh())
+        self.assertEqual(health_cache.read_health()['state'], 'ok')
+        with patch.object(pet.stop, 'wait', side_effect=[False, True]), \
+                patch('pet.sample_vitals', side_effect=OSError('private disk path')):
+            pet.sample_loop()
+        self.assertFalse(station._watchdog_fresh())
+        station.network = [10, 20]
+        tick()
+        self.assertEqual(health_cache.read_health(), {'state': 'stale'})
+        self.assertEqual(json.loads(self.path.read_text()), {'state': 'stale'})
+        self.assertEqual(station.healthy_count(), 1)
+        self.assertIn('n/a', station.report())
+        last = station.db.execute('SELECT cpu,ram,disk,rx,tx,free FROM samples ORDER BY rowid DESC LIMIT 1')
+        self.assertEqual(last.fetchone(), (None,) * 6)
+        with patch.object(pet.stop, 'wait', side_effect=[False, True]):
+            pet.sample_loop()
+        tick()
+        self.assertTrue(station._watchdog_fresh())
+        self.assertEqual(health_cache.read_health()['state'], 'ok')
+        self.assertNotIn('private disk path', repr(pet.diagnostics()))
+
+    def test_frozen_host_cannot_renew_watchdog_or_cache_with_new_service_ticks(self):
+        pet = Pet(self.data)
+        station = Station(pet, dict(exportMcpHealth=True))
+        self.addCleanup(station.db.close)
+        pet._host_sample_at -= 60
+        for stamp in (985, 1000):
+            station.sample(pet.current_vitals(), {}, stamp)
+            self.assertFalse(station._watchdog_fresh())
+            self.assertEqual(health_cache.read_health(), {'state': 'stale'})
+        self.assertIn('n/a', station.report())
 
     def test_native_host_sample_round_trip(self):
         station = Station(SimpleNamespace(data_dir=self.data), {'exportMcpHealth': True})

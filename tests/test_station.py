@@ -103,6 +103,17 @@ class HomeTests(unittest.TestCase):
             self.assertEqual(result['activity']['assets'], 13)
             self.assertTrue(result['activity']['jobsUnavailable'])
 
+    def test_missing_or_malformed_immich_counts_cannot_become_zero(self):
+        spec = dict(kind='immich', port=2283, jobsPath='/api/jobs')
+        for jobs in (b'{}', b'{"q":{"jobCounts":{"active":1,"failed":false}}}',
+                     b'{"q":{"jobCounts":{"active":1,"failed":0.5}}}'):
+            replies = [b'{"res":"pong"}', b'{"photos":2,"videos":1,"usage":3}', jobs]
+            with patch.dict(os.environ, IMMICH_API_KEY='test'), patch.object(io, 'request', side_effect=replies):
+                result = io.check(spec)
+                self.assertTrue(result['ok'])
+                self.assertTrue(result['activity']['jobsUnavailable'])
+                self.assertNotIn('failedJobs', result['activity'])
+
     def test_maintenance_cancels_pending_action(self):
         for _ in range(3):
             self.sample()

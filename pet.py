@@ -43,6 +43,13 @@ def uptime():
 
 
 PROCESS_STARTED = time.monotonic()
+HOST_SAMPLE_TTL = 10
+HOST_SAMPLE_RETRY_MAX = 5
+UNAVAILABLE_VITALS = {
+    'cpuPercent': None, 'memoryPercent': None, 'memoryTotal': None,
+    'diskFree': None, 'diskTotal': None, 'diskPercent': None,
+    'uptimeSeconds': None, 'uptimeSource': None, 'mood': 'cozy',
+}
 MOODS = {
     'cozy': 'All quiet here. Time for another coffee.',
     'busy': 'My little processor is working hard.',
@@ -193,7 +200,8 @@ class Pet:
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.trigger = TriggerRecovery(self.stop)
-        self.vitals, self.previous_cpu = sample_vitals(data_dir, None)
+        self.vitals = UNAVAILABLE_VITALS.copy()
+        self.previous_cpu = self._host_sample_at = None
         self.recovery = Recovery()
         self.demo = RecoveryDemo()
         self.events = deque(maxlen=25)
@@ -204,6 +212,7 @@ class Pet:
         if not self.notes:
             self.notes.appendleft(self.note_entry('I just woke up on your server. Is this thing on?'))
         self.pokes = 0
+        self._sample_host()
 
     def load_notes(self):
         try:
@@ -221,14 +230,25 @@ class Pet:
     def snapshot(self):
         with self.lock:
             return {
-                'vitals': self.vitals.copy(), 'notes': list(self.notes), 'pokes': self.pokes,
+                'vitals': self._current_vitals(), 'notes': list(self.notes), 'pokes': self.pokes,
                 'recovery': self.recovery.snapshot(),
                 'demo': self.demo.snapshot(),
             }
 
+    def _host_fresh(self):
+        return self._host_sample_at is not None and time.monotonic() - self._host_sample_at <= HOST_SAMPLE_TTL
+
+    def host_fresh(self):
+        with self.lock:
+            return self._host_fresh()
+
+    def _current_vitals(self):
+        fresh = self._host_fresh()
+        return dict(self.vitals if fresh else UNAVAILABLE_VITALS, hostFresh=fresh)
+
     def current_vitals(self):
         with self.lock:
-            return self.vitals.copy()
+            return self._current_vitals()
 
     def start_demo(self):
         with self.lock:
@@ -250,7 +270,7 @@ class Pet:
             except OSError:
                 report_available = False
             return {
-                'vitals': self.vitals.copy(), 'recovery': self.recovery.snapshot(),
+                'vitals': self._current_vitals(), 'recovery': self.recovery.snapshot(),
                 'demo': self.demo.snapshot(), 'events': list(self.events),
                 'diarySource': self.diary_source, 'reportAvailable': report_available,
                 'trigger': self.trigger.snapshot(),
@@ -285,6 +305,8 @@ class Pet:
                     self.record_event('storage', 'Report cache write failed', 'The report results are still available on the dashboard.')
 
     def check_storage(self):
+        if not self._host_fresh():
+            return
         if self.vitals['diskPercent'] < 90:
             self.last_storage_check = None
             return
@@ -312,11 +334,33 @@ class Pet:
             self.pokes += 1
             return self.pokes
 
-    def sample_loop(self, on_sample=None):
-        while not self.stop.wait(1):
-            vitals, self.previous_cpu = sample_vitals(self.data_dir, self.previous_cpu)
+    def _sample_host(self):
+        try:
+            previous_cpu = self.previous_cpu if self.host_fresh() else None
+            vitals, current_cpu = sample_vitals(self.data_dir, previous_cpu)
+        except (OSError, ValueError, ZeroDivisionError):
             with self.lock:
-                self.vitals = vitals
+                self.vitals = UNAVAILABLE_VITALS.copy()
+                self.previous_cpu = self._host_sample_at = None
+                self.recovery.update(None)
+            return False
+        with self.lock:
+            if not self._host_fresh():
+                self.recovery.update(None)
+            self.vitals = vitals
+            self.previous_cpu = current_cpu
+            self._host_sample_at = time.monotonic()
+        return True
+
+    def sample_loop(self, on_sample=None):
+        interval = 1
+        while not self.stop.wait(interval):
+            if not self._sample_host():
+                interval = min(interval * 2, HOST_SAMPLE_RETRY_MAX)
+                continue
+            interval = 1
+            with self.lock:
+                vitals = self.vitals
                 transition = self.recovery.update(vitals['cpuPercent'])
                 if transition:
                     self.record_event('live CPU', f'Diary work {transition}', self.recovery.message)
@@ -329,12 +373,16 @@ class Pet:
                 self.advance_demo(vitals)
                 self.check_storage()
             if on_sample is not None:
-                on_sample()
+                try:
+                    on_sample()
+                except OSError:
+                    # The optional callback must not interrupt host sampling.
+                    pass
 
     def note_loop(self, interval):
         while not self.stop.wait(interval):
             state = self.snapshot()
-            if state['recovery']['resting']:
+            if state['recovery']['resting'] or not state['vitals']['hostFresh']:
                 continue
             text, source = write_note(state['vitals'])
             note = self.note_entry(text)
