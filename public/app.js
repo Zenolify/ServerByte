@@ -42,6 +42,11 @@ function mode(s){
 }
 function details(item){
   const info=[item.detail]
+  if(item.detail==='Java status'){
+    const {playersOnline,playersMax,version}=item.activity
+    info.push(version?'Version '+version:'Version unavailable')
+    info.push(playersOnline==null?'Player count unavailable':playersOnline+'/'+playersMax+' players')
+  }
   if(item.ms!=null)info.push(item.ms+' ms')
   const labels={streams:'streams',transcoding:'transcoding',assets:'photos & videos',newAssets:'new',activeJobs:'active jobs',failedJobs:'failed jobs',certificateDays:'days of TLS left',syncFailures:'sync errors'}
   for(const [k,v] of Object.entries(item.activity)){

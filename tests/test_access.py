@@ -122,7 +122,8 @@ class AccessTests(unittest.TestCase):
         station.containers['private-container'] = {}
         station.peers['private-peer'] = {}
         station.specs['Service'] = {}
-        station.services['Service'] = {'ok': True, 'activity': {'assets': 3, 'raw': 'private-activity'}}
+        station.services['Service'] = {'ok': True, 'activity': {'version': '1.21.4', 'playersOnline': 0,
+                                                            'playersMax': 20, 'raw': 'private-activity'}}
         self.pet.notes.append({'text': 'secret-diary'})
         with patch.object(station, 'request_inventory') as inventory:
             for view in ('developer', 'all', '%64eveloper', 'monitor', 'pet'):
@@ -131,7 +132,8 @@ class AccessTests(unittest.TestCase):
                 data = json.loads(body)
                 self.assertTrue(data['readOnly'])
                 self.assertNotIn('events', data)
-                self.assertEqual(data['services']['Service']['activity'], {'assets': 3})
+                self.assertEqual(data['services']['Service']['activity'],
+                                 {'version': '1.21.4', 'playersOnline': 0, 'playersMax': 20})
                 for marker in (b'secret-', b'private-'):
                     self.assertNotIn(marker, body)
             inventory.assert_not_called()

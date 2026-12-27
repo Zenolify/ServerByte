@@ -41,7 +41,7 @@ class Drive(HealthModel):
 
 class Service(HealthModel):
     id: Annotated[int, Field(ge=1, le=256)]
-    kind: Literal['http', 'tcp', 'heartbeat', 'immich', 'jellyfin', 'nextcloud', 'caddy', 'tinsel', 'other']
+    kind: Literal['http', 'tcp', 'heartbeat', 'immich', 'jellyfin', 'nextcloud', 'caddy', 'tinsel', 'minecraft', 'other']
     ok: bool | None
     maintenance: bool
     ms: Count | None

@@ -13,6 +13,7 @@ from threading import Timer
 from urllib.parse import urlsplit
 
 import checks
+import minecraft
 
 DEFAULT = {'services': {
     'Immich': {'kind': 'immich', 'port': 2283},
@@ -158,6 +159,13 @@ def check(spec):
     started = time.monotonic()
     item = dict(kind=kind, ok=False, ms=None, activity={}, detail='Check failed')
     try:
+        if kind == 'minecraft':
+            edition = spec.get('edition', 'unknown')
+            item['detail'] = {'java': 'Java status unavailable', 'bedrock': 'Bedrock UDP unavailable',
+                              'unknown': 'TCP unavailable · Edition unverified'}[edition]
+            item['detail'], item['activity'], item['ms'] = minecraft.probe(port, edition)
+            item['ok'] = True
+            return item
         if kind == 'heartbeat':
             item['ok'], item['detail'], item['activity'] = checks.heartbeat(spec)
             return item

@@ -10,8 +10,15 @@ def validate(spec):
     if not isinstance(spec, dict):
         raise ValueError('Expected a service configuration object')
     kind = spec.get('kind', 'http')
-    if kind not in ('tcp', 'heartbeat', 'http', 'immich', 'jellyfin', 'nextcloud', 'caddy', 'tinsel'):
+    if kind not in ('minecraft', 'tcp', 'heartbeat', 'http', 'immich', 'jellyfin', 'nextcloud', 'caddy', 'tinsel'):
         raise ValueError('Unknown check kind')
+    if kind == 'minecraft':
+        if spec.get('edition', 'unknown') not in ('java', 'bedrock', 'unknown'):
+            raise ValueError('Choose java, bedrock or unknown')
+        if spec.get('policy', 'observe') != 'observe' or 'host' in spec or 'address' in spec:
+            raise ValueError('Minecraft is observe-only on loopback')
+    elif 'edition' in spec:
+        raise ValueError('Edition requires a Minecraft check')
     if type(spec.get('dockerDependent', False)) is not bool:
         raise ValueError('dockerDependent must be a boolean')
     if kind == 'heartbeat':

@@ -143,7 +143,11 @@ class Handler(SimpleHTTPRequestHandler):
                                           if type(v) in (bool, int, float) and k in (
                                               'streams', 'transcoding', 'assets', 'newAssets', 'storageBytes',
                                               'failedJobs', 'activeJobs', 'jobsUnavailable', 'lastSync',
-                                              'syncFailures', 'certificateDays', 'spotifyConfigured', 'ageSeconds')}
+                                              'syncFailures', 'certificateDays', 'spotifyConfigured', 'ageSeconds',
+                                              'playersOnline', 'playersMax')}
+            version = row['activity'].get('version')
+            if isinstance(version, str) and re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,3}){1,2}', version):
+                services[name]['activity']['version'] = version
             services[name]['incident'] = {k: incident[k] for k in ('since', 'outageSeconds', 'lastOutageSeconds')
                                            if k in incident}
         return dict(readOnly=True, vitals=pet['vitals'], pokes=pet['pokes'], notes=[],

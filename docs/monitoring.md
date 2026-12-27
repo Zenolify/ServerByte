@@ -49,3 +49,26 @@ Monitor shows current and last observed outage durations. Each interval from a f
 ## Review evidence
 
 The cloud Linux run used Python 3.12 with a temporary database, no browser, no external integrations and three local checks (TCP, HTTP content, heartbeat). Over 45 seconds after a two-second warmup, the server used 0.3% of one CPU core and averaged 21.43 MiB resident memory (21.35–21.50 MiB). All four observations of each check passed. The measurement used an external process sampler, which the application doesn't require. This short idle sample excludes Windows disk APIs, browser rendering, Docker and live home services.
+
+## Minecraft
+
+Off by default. Add **one** entry inside the existing `services` object in home.json, keeping your other checks. Use the actual port reachable on 127.0.0.1. These ports are examples. No remote host, firewall change, RCON password or extra library is needed.
+
+| Edition | Entry | What a pass establishes |
+| --- | --- | --- |
+| Java | `"Minecraft": {"kind":"minecraft","edition":"java","port":25565}` | The local listener returned a Java status response and echoed a ping. |
+| Bedrock | `"Minecraft": {"kind":"minecraft","edition":"bedrock","port":19132}` | The local UDP listener returned a matching RakNet pong. Reachability only. |
+| Unknown | `"Minecraft": {"kind":"minecraft","port":25565}` | A TCP listener accepted the connection. Any application can pass. |
+
+If the edition is unknown, confirm the server software and transport before interpreting an outage. The default TCP check cannot test a UDP-only Bedrock server. Nothing is auto-detected. A successful check cannot verify a player can join, world health, performance under load or external connectivity.
+
+The Companion and Monitor show Java ping round-trip time in milliseconds, excluding the handshake, and the reported online/maximum players. A hidden count is unavailable, distinct from zero. The version is a numeric excerpt from the advertised name. Proxies can advertise different values and custom or snapshot labels may be unavailable. Player samples, UUIDs, descriptions and icons are discarded. MCP receives only the usual service health fields. Bedrock timing covers the UDP exchange and unknown-edition timing covers TCP connection setup.
+
+Java uses the modern status protocol with a three-second total deadline and a frame limit below 128 KiB. Disabled status, incompatible proxies, malformed responses, timeouts and incorrect pongs can all cause a failed check even while the server is running. There is no silent downgrade to TCP after a Java failure. Minecraft is observe-only. Regular maintenance windows and outage tracking apply. Add `"dockerDependent": true` for a Docker-hosted server that needs [startup warmup](windows-startup.md). Leave the check out if a hosting provider wakes sleeping servers on status requests.
+
+### Windows verification
+
+1. Run `py -3 -m unittest discover -s tests -p "test_minecraft*.py" -v` in the review checkout. Fixtures use disposable loopback listeners.
+2. On an approved test machine, choose the correct edition and local port. For Java, confirm status is enabled. Use a separate test config and data directory. Leave automatic recovery disabled.
+3. Compare the dashboard with the server list after a check cycle. Verify counts at zero and with a connected player, missing metrics, and the correct transport label. Ping varies and measures the server-local path.
+4. In a disposable fixture only, select a closed port to check failure reporting and restore the fixture to confirm recovery. Never stop a live world for this test.

@@ -22,6 +22,9 @@ def monitor_fixture(route, second_drive):
                                    incident={'outageSeconds': 150, 'lastOutageSeconds': 30}),
         'Media library': dict(ok=None, detail='Scheduled maintenance', maintenance=True,
                               maintenanceWindow='03:00-03:30', activity={}, incident={'outageSeconds': 45}),
+        'Game': dict(ok=True, detail='Java status', ms=7, incident={},
+                     activity=dict(version='1.21.4', playersOnline=0, playersMax=20)),
+        'Game proxy': dict(ok=True, detail='Java status', ms=2, incident={}, activity={}),
         'Web service': dict(ok=True, detail='HTTP 200', ms=5, activity={}, incident={}),
     })
     route.fulfill(response=response, json=data)
@@ -133,6 +136,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                     expect(maintenance).to_contain_text('Daily maintenance 03:00-03:30 server time')
                     expect(maintenance.locator('.tag')).to_have_text('Maintenance')
                     expect(page.locator('#checks').get_by_text('HTTP 200 · 5 ms')).to_be_visible()
+                    expect(page.locator('#checks')).to_contain_text('Java status · Version 1.21.4 · 0/20 players · 7 ms')
+                    expect(page.locator('#checks')).to_contain_text('Version unavailable · Player count unavailable')
                     page.click('[data-days="30"]')
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width, view)
             second_drive.update(free=250_000_000_000, total=1_000_000_000_000, disk=1,
