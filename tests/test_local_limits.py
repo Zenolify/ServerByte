@@ -1,4 +1,5 @@
 import os
+from io import BytesIO
 from pathlib import Path
 import stat
 import tempfile
@@ -21,23 +22,24 @@ class LocalLimits(unittest.TestCase):
             os.environ['SERVERBYTE_CONFIG'] = ''
             self.assertEqual(setting('CONFIG'), '')
 
-    @patch('integrations.subprocess.run')
-    def test_only_local_engine_and_no_environment_overrides(self, run):
-        run.return_value = SimpleNamespace(returncode=0, stdout='ok')
+    @patch('integrations.subprocess.Popen')
+    def test_only_local_engine_and_no_environment_overrides(self, popen):
         for platform, endpoint in [('win32', 'npipe:////./pipe/docker_engine'), ('linux', 'unix:///var/run/docker.sock')]:
             with patch('integrations.sys.platform', platform), patch.dict(os.environ, {
                     'DOCKER_CONTEXT': 'remote', 'DOCKER_HOST': 'other', 'DOCKER_CONFIG': 'remote',
                     'SERVERBYTE_ADMIN_PASSWORD': 'private', 'FROSTBYTE_DISCORD': 'private'}, clear=True):
+                popen.return_value = SimpleNamespace(stdout=BytesIO(b'ok'), stderr=BytesIO(),
+                                                     poll=lambda: 0, wait=lambda timeout=None: 0)
                 self.assertEqual(docker('start', 'immich'), 'ok')
-                self.assertEqual(run.call_args.args[0], ['docker', '--host', endpoint, 'start', 'immich'])
-                self.assertEqual(run.call_args.kwargs['env'], {})
+                self.assertEqual(popen.call_args.args[0], ['docker', '--host', endpoint, 'start', 'immich'])
+                self.assertEqual(popen.call_args.kwargs['env'], {})
 
-    @patch('integrations.subprocess.run')
-    def test_unapproved_docker_operations_rejected(self, run):
+    @patch('integrations.subprocess.Popen')
+    def test_unapproved_docker_operations_rejected(self, popen):
         for args in [('restart', '--help'), ('stop', 'a'), ('start', 'a', 'b'), ('logs', 'a'), ()]:
             with self.assertRaises(ValueError):
                 docker(*args)
-        run.assert_not_called()
+        popen.assert_not_called()
 
     def test_windows_reparse_parent_rejected(self):
         root = Path.cwd()

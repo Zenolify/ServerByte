@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -79,6 +80,87 @@ class HomeTests(unittest.TestCase):
             self.s.recover('TV')
             docker.assert_not_called()
             self.assertTrue(self.s.eligible('TV', self.now, True))
+
+    def test_idle_and_failed_worker_start_do_not_queue_work(self):
+        with patch('station.threading.Thread') as worker:
+            self.sample(True)
+            self.s.request_recovery()
+            worker.assert_not_called()
+            for _ in range(3):
+                self.sample()
+            worker.return_value.start.side_effect = RuntimeError
+            self.s.request_recovery()
+            self.assertFalse(self.s._recovery_busy)
+            self.assertEqual(self.s.incidents['TV']['attempts'], 0)
+            self.s.request_recovery()
+            self.assertEqual(worker.call_count, 2)
+
+    def test_reopened_incident_does_not_inherit_an_old_action(self):
+        for _ in range(3):
+            self.sample()
+
+        def reopen(_):
+            self.sample(True)
+            self.sample(True)
+            for _ in range(3):
+                self.sample()
+            return 'running', 'summary'
+
+        with patch.object(io, 'inspect', side_effect=reopen), patch.object(io, 'docker') as docker:
+            self.s.recover('TV', manual=True)
+            docker.assert_not_called()
+        incident = self.s.incidents['TV']
+        self.assertEqual(incident['attempts'], 0)
+        self.assertFalse(incident['blocked'])
+
+    def test_failed_reservation_disables_actions_until_persistence_recovers(self):
+        for _ in range(3):
+            self.sample()
+        with patch.object(self.s, 'save', side_effect=sqlite3.OperationalError), patch.object(io, 'inspect') as inspect:
+            with self.assertRaises(sqlite3.Error):
+                self.s.recover('TV')
+            inspect.assert_not_called()
+        self.assertFalse(self.s.persist)
+        self.assertFalse(self.s.busy)
+        self.sample()
+        self.assertTrue(self.s.persist)
+
+    def test_shutdown_during_inspection_withholds_action(self):
+        for _ in range(3):
+            self.sample()
+
+        def shutdown(_):
+            self.pet.stop.set()
+            return 'exited', 'summary'
+
+        with patch.object(io, 'inspect', side_effect=shutdown), patch.object(io, 'check') as check, \
+                patch.object(io, 'docker') as docker:
+            self.s.recover('TV')
+            check.assert_not_called()
+            docker.assert_not_called()
+
+    def test_stale_streak_and_probe_exception_cannot_authorize_actions(self):
+        self.sample(offset=-120)
+        self.sample(offset=-105)
+        self.sample()
+        self.assertEqual(self.s.incidents['TV']['fails'], 1)
+        with patch.object(io, 'check', side_effect=RuntimeError('private')):
+            item = self.s.probe(self.spec)
+        self.assertIsNone(item['ok'])
+        self.assertEqual(item['detail'], 'Probe unavailable')
+        self.s.sample(self.pet.vitals, {'TV': item}, self.now)
+        self.assertEqual(self.s.incidents['TV']['fails'], 0)
+
+    def test_contradictory_immediate_probe_keeps_retry_throttle(self):
+        for _ in range(3):
+            self.sample()
+        with patch.object(io, 'inspect', return_value=('exited', 'summary')), \
+                patch.object(io, 'check', return_value={'ok': True}), patch.object(io, 'docker') as docker:
+            self.s.recover('TV')
+            docker.assert_not_called()
+            self.sample()
+            self.assertFalse(self.s.eligible('TV', self.now, False))
+            self.assertGreater(self.s.incidents['TV']['until'], self.now)
 
     def test_retention_and_rewards(self):
         self.sample(True, -31 * 86400)

@@ -151,6 +151,8 @@ An explicit local container binding is required before a service can be eligible
 
 Recovery requires a fresh probe, is limited to two attempts per incident, and has a five-minute cooldown. Two consecutive passing checks close an incident. Restarting ServerByte requires three fresh failures before attempting recovery again.
 
+A single background worker handles automatic recovery and incident inspections. Slow Docker requests leave the sampling loop free to continue. Manual and automatic actions share one recovery slot. See [Docker limits and Windows checks](docs/monitoring.md#docker-recovery-and-resource-limits).
+
 Do not enable recovery for databases, storage or intentionally stopped services. Restarting a service could interrupt users. Switch back to observe before planned maintenance. ServerByte does not offer arbitrary shell commands, host reboot or media cleanup.
 
 The separate diary worker pauses after two CPU readings of at least 80% and resumes after three readings at or below 55%. The simulation uses an isolated queue; it does not create a real server overload. At 90% disk usage, only expired simulation reports are eligible for cleanup.

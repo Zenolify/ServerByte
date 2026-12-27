@@ -11,7 +11,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from threading import Timer
+from queue import Empty, SimpleQueue
+from threading import BoundedSemaphore, Lock, Thread, Timer
 from urllib.parse import urlsplit
 
 import checks
@@ -29,6 +30,11 @@ DOCKER_STATE = '{{.State.Status}}'
 DOCKER_INVENTORY = (('ps', '-a', '--format', DOCKER_JSON), ('stats', '--no-stream', '--format', DOCKER_JSON))
 DOCKER_CONTAINER_COMMANDS = (('inspect', '--type', 'container', '--format', DOCKER_STATE),
                              ('logs', '--tail', '60'), ('start',), ('restart',))
+DOCKER_OUTPUT_LIMIT = 256 * 1024
+DOCKER_CONCURRENCY = 2
+DOCKER_READ_TIMEOUT = 8
+DOCKER_RECOVERY_TIMEOUT = 35
+_docker_slots = BoundedSemaphore(DOCKER_CONCURRENCY)
 
 
 def config(require_file=False):
@@ -262,12 +268,98 @@ def docker(*args):
     # Clear environment overrides for endpoints, contexts, TLS and config.
     environment = {key: value for key, value in os.environ.items() if not key.upper().startswith(('DOCKER_', 'SERVERBYTE_', 'FROSTBYTE_', 'TRIGGER_'))
                    and key.upper() not in ('JELLYFIN_API_KEY', 'IMMICH_API_KEY', 'NEXTCLOUD_AUTH', 'SYNCTHING_API_KEY')}
-    result = subprocess.run(['docker', '--host', endpoint, *args], capture_output=True, text=True, errors='replace',
-                            timeout=35 if args[0] in ('start', 'restart') else 8,
-                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), env=environment)
-    if result.returncode:
-        raise OSError('Docker request failed')
-    return result.stdout + (result.stderr if args[0] == 'logs' else '')
+    if not _docker_slots.acquire(blocking=False):
+        raise OSError('Docker request budget busy')
+    timeout = DOCKER_RECOVERY_TIMEOUT if args[0] in ('start', 'restart') else DOCKER_READ_TIMEOUT
+    deadline = time.monotonic() + timeout
+    try:
+        process = subprocess.Popen(['docker', '--host', endpoint, *args], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+                                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), env=environment)
+    except (OSError, ValueError):
+        _docker_slots.release()
+        raise OSError('Docker request failed') from None
+    return _docker_output(process, deadline, include_stderr=args[0] == 'logs')
+
+
+def _docker_output(process, deadline, include_stderr):
+    # Windows and Linux can both drain subprocess pipes with blocking reads on
+    # separate threads. Only two completion messages can enter the queue.
+    completed = SimpleQueue()
+    output_lock = Lock()
+    remaining = DOCKER_OUTPUT_LIMIT
+
+    def read_stream(index, stream):
+        nonlocal remaining
+        data = bytearray()
+        error = None
+        try:
+            with stream:
+                while chunk := stream.read(16 * 1024):
+                    with output_lock:
+                        if len(chunk) > remaining:
+                            error = 'Docker output limit exceeded'
+                            break
+                        remaining -= len(chunk)
+                    if index == 0 or include_stderr:
+                        data.extend(chunk)
+        except OSError:
+            error = 'Docker request failed'
+        completed.put((index, data, error))
+
+    streams = (process.stdout, process.stderr)
+    readers = []
+    try:
+        for index, stream in enumerate(streams):
+            reader = Thread(target=read_stream, args=(index, stream), daemon=True)
+            reader.start()
+            readers.append(reader)
+        output = ['', '']
+        for _ in streams:
+            index, data, error = completed.get(timeout=max(0, deadline - time.monotonic()))
+            if error:
+                raise OSError(error)
+            output[index] = data.decode('utf-8', errors='replace').replace('\r\n', '\n').replace('\r', '\n')
+        if process.wait(timeout=max(0, deadline - time.monotonic())):
+            raise OSError('Docker request failed')
+        if time.monotonic() >= deadline:
+            raise OSError('Docker request timed out')
+        return ''.join(output)
+    except (Empty, subprocess.TimeoutExpired):
+        raise OSError('Docker request timed out') from None
+    finally:
+        for stream in streams[len(readers):]:
+            stream.close()
+        _finish_docker(process, readers)
+
+
+def _finish_docker(process, readers):
+    # Keep the slot until the child is reaped and both readers have closed
+    # their pipes, even if cleanup has to continue after the caller returns.
+    if process.poll() is None:
+        try:
+            process.kill()
+        except OSError:
+            pass
+
+    def reap():
+        process.wait()
+        for reader in readers:
+            reader.join()
+        _docker_slots.release()
+
+    cleanup_deadline = time.monotonic() + 0.25
+    try:
+        process.wait(timeout=max(0, cleanup_deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        Thread(target=reap, daemon=True).start()
+        return
+    for reader in readers:
+        reader.join(timeout=max(0, cleanup_deadline - time.monotonic()))
+    if any(reader.is_alive() for reader in readers):
+        Thread(target=reap, daemon=True).start()
+    else:
+        _docker_slots.release()
 
 
 def containers():

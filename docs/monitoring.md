@@ -78,3 +78,19 @@ Java uses the modern status protocol with a three-second total deadline and a fr
 2. On an approved test machine, choose the correct edition and local port. For Java, confirm status is enabled. Use a separate test config and data directory. Leave automatic recovery disabled.
 3. Compare the dashboard with the server list after a check cycle. Verify counts at zero and with a connected player, missing metrics, and the correct transport label. Ping varies and measures the server-local path.
 4. In a disposable fixture only, select a closed port to check failure reporting and restore the fixture to confirm recovery. Never stop a live world for this test.
+
+## Docker recovery and resource limits
+
+A successful sample can launch one background pass over services needing review or automatic recovery. There is no idle worker or backlog of repeated passes. Each service is checked again for eligibility when its turn arrives. A slow action can delay another action. Regular sampling and history writes continue independently. The normal 15-second wait follows each sampling cycle, so slow service probes or disk reads can still extend that interval.
+
+Only one recovery can run at once, including confirmed manual requests. Manual requests wait for the result. A recovery requires an explicit container binding, three consecutive failures, a recent sample, a saved reservation and a fresh probe. A gap of 90 seconds or more or a backwards clock step breaks the streak. A pause, a healthy observation, loss of persistence or shutdown during inspection can cancel the pending action. A contradictory healthy immediate probe retains the cooldown. The two-attempt limit and five-minute cooldown still apply. Automatic actions can only start created or exited containers. A timeout cannot undo an action already accepted by Docker. Check actual state before intervening.
+
+Each ServerByte process allows at most two concurrent Docker CLI commands. A third request fails immediately. Each command has a combined 256 KiB stdout and stderr limit. Read operations have an eight-second deadline and start or restart operations have 35 seconds. OS process creation and cleanup can add latency. A child still being cleaned up keeps its slot. An oversized inventory is unavailable. Oversized logs produce no partial summary and never reach the dashboard. Log summaries are optional and cannot authorize an action.
+
+### Windows checks for Phase 8C
+
+In a disposable checkout, run `py -3 -m unittest discover -s tests -p "test_docker_budget.py" -v` and repeat for `test_recovery_worker.py` and `test_station.py`. The tests use synthetic subprocesses, mocked Docker calls and temporary databases. Verify that sampling continues during a stalled inspection and that a newer healthy sample prevents action. Before enabling recovery on real hardware, check local pipe access, inventory size and permissions in observe mode. Use only a separately approved, disposable container for live action testing.
+
+### Idle measurement
+
+A 45-second Linux Python 3.12 standard-library run after a two-second warmup averaged 23.26 MiB resident memory and 0.19% of one CPU core. It recorded four samples with a temporary SQLite database and the host, station, background and diary loops active. No services, Docker, dashboard listener, browser, external integrations or MCP reader ran. Measure again on Windows with the intended workload.
