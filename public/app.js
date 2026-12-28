@@ -171,35 +171,46 @@ async function charts(){
   activeChart?.abort()
   if(document.hidden || page!=='monitor')return
   const controller=activeChart=new AbortController()
-  const selected=days
+  const selected=days, live=selected==='live'
+  $('live-range').hidden=!live
+  $('history-availability').hidden=live
   let h
   try {h=await api('history?days='+selected,null,controller.signal)}
-  catch(e){if(!controller.signal.aborted)toast(e.message);return}
+  catch(e){
+    if(!controller.signal.aborted){
+      $('charts').textContent='Charts unavailable. Retrying…'
+      if(!live)toast(e.message)
+    }
+    return
+  }
   finally{
-    if(activeChart===controller && !document.hidden && page==='monitor')chartTimer=setTimeout(charts,60000)
+    if(activeChart===controller && !document.hidden && page==='monitor')chartTimer=setTimeout(charts,live?2000:60000)
   }
   if(activeChart!==controller || page!=='monitor' || document.hidden || selected!==days)return
-  const end=Date.now()/1000, start=end-selected*86400
-  const date=t=>days===1?time(t*1000):new Date(t*1000).toLocaleDateString()
+  const end=live?0:Date.now()/1000, start=live?-60:end-selected*86400
+  const range=live?'the last minute':selected+(selected===1?' day':' days')
+  const date=t=>live?Math.round(-t)+'s ago':days===1?time(t*1000):new Date(t*1000).toLocaleDateString()
   $('charts').innerHTML=['CPU','Memory','Storage','Network'].map((name,index)=>{
     const sets=index===3?[4,5]:[index+1]
     const max=index===3?Math.max(1000,...h.points.flatMap(p=>[p[4],p[5]])):100
     const format=v=>index===3?bytes(v)+'/s':pct(v)
     const lines=sets.map((j,k)=>{
       const color=k?'#e17c34':'var(--blue)'
-      let prev=0,d='',dots=''
+      let prev=null,d='',dots=''
       for(const p of h.points){
-        if(p[j]==null)continue
+        if(p[j]==null){prev=null;continue}
         const x=4+392*(p[0]-start)/(end-start),y=114-108*p[j]/max
-        d+=(p[0]-prev>days*490?'M':'L')+x+' '+y+' '
+        d+=(prev===null || p[0]-prev>(live?4.5:selected*490)?'M':'L')+x+' '+y+' '
         prev=p[0]
         dots+='<circle cx="'+x+'" cy="'+y+'" r="2" fill="'+color+'"><title>'+date(p[0])+' · '+format(p[j])+'</title></circle>'
       }
       return '<path d="'+d+'" fill="none" stroke-width="2" stroke="'+color+'"/>'+dots
     }).join('')
-    const values=sets.map(j=>format(h.points.at(-1)?.[j])).join(' ↑ ')
-    return '<article><div class="line"><h2>'+name+'</h2><span>'+(index===3?'↓ ':'')+values+'</span></div><svg viewBox="0 0 400 120" role="img" aria-label="'+name+' over '+days+' days"><path d="M0 6H400 M0 60H400 M0 114H400" stroke="#dbe3ec"/>'+lines+'</svg><div class="axis"><span>'+date(start)+'</span><span>Scale 0 – '+format(max)+'</span><span>Now</span></div></article>'
+    const latest=h.points.at(-1)
+    const values=sets.map(j=>format(live && latest?.[0]<-5?null:latest?.[j])).join(' ↑ ')
+    return '<article><div class="line"><h2>'+name+'</h2><span>'+(index===3?'↓ ':'')+values+'</span></div><svg viewBox="0 0 400 120" role="img" aria-label="'+name+' over '+range+'"><path d="M0 6H400 M0 60H400 M0 114H400" stroke="#dbe3ec"/>'+lines+'</svg><div class="axis"><span>'+date(start)+'</span><span>Scale 0 – '+format(max)+'</span><span>Now</span></div></article>'
   }).join('')
+  if(live)return
   update('availability',Object.entries(h.availability).map(([name,r])=>row(name,r.count+' checks · '+(r.latency==null?'No response':r.latency+' ms average'),tag(r.percent+'%',r.percent===100?'good':''))).join('')||'<p>Waiting for checks…</p>')
 }
 async function refresh(){
@@ -224,6 +235,11 @@ async function refresh(){
     state=next
     diagnostic=diagnostics
     render()
+    if(location.hash==='#settings'){
+      window.history.replaceState(null,'','#pet')
+      if(next.readOnly)toast('Settings require local administrator access.')
+      else prefs()
+    }
     failures=0
   }catch(error){
     if(id!==requestId)return
@@ -271,8 +287,9 @@ async function submit(path,body={}){
 }
 $('period').onclick=e=>{
   if(!e.target.dataset.days)return
-  days=Number(e.target.dataset.days)
-  document.querySelectorAll('[data-days]').forEach(b=>b.classList.toggle('primary',Number(b.dataset.days)===days))
+  days=e.target.dataset.days==='live'?'live':Number(e.target.dataset.days)
+  $('charts').textContent='Loading charts…'
+  document.querySelectorAll('[data-days]').forEach(b=>b.classList.toggle('primary',b.dataset.days===String(days)))
   charts().catch(err=>toast(err.message))
 }
 $('theme').onchange=e=>submit('settings',{theme:e.target.value})

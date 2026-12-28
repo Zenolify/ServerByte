@@ -95,7 +95,7 @@ class AccessTests(unittest.TestCase):
         self.start({'privateAccess': True})
         wrong = basic('viewer', 'invalid-password')
         for method, route in (('GET', '/'), ('GET', '/app.js'), ('HEAD', '/app.js'),
-                              ('GET', '/api/state'), ('POST', '/api/poke')):
+                              ('GET', '/api/state'), ('GET', '/api/history?days=live'), ('POST', '/api/poke')):
             for auth in (None, wrong, 'Basic !!!'):
                 with self.subTest(method=method, route=route, auth=auth is not None):
                     status, headers, body = self.request(method, route, origin=self.origin, auth=auth)
@@ -111,7 +111,7 @@ class AccessTests(unittest.TestCase):
         self.start({'privateAccess': True})
         auth = basic('viewer', VIEW)
         for route in ('/', '/app.js', '/api/state?view=pet', '/api/state?view=monitor',
-                      '/api/history?days=1', '/api/summary'):
+                      '/api/history?days=1', '/api/history?days=live', '/api/summary'):
             with self.subTest(route=route):
                 status, _, body = self.request('GET', route, auth=auth)
                 self.assertEqual(status, 200)

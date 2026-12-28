@@ -1,4 +1,5 @@
 """Local monitor. Slow probes and outbound messages run outside the database lock."""
+from collections import deque
 import copy
 import os
 import json
@@ -54,6 +55,7 @@ class Station:
         self.docker_ready_at = time.monotonic() + docker_warmup if docker_warmup else None
         self.pet = pet
         self.cfg = cfg
+        self._live = deque(maxlen=32)
         self.specs = cfg.get('services', {})
         self.drive_sampler = drives.Drives(cfg.get('driveHealth', False))
         self.drives = {}
@@ -448,6 +450,7 @@ class Station:
         except Exception:
             # A failed optional counter must never stop CPU protection or the demo.
             totals = None
+        vitals = self.pet.current_vitals()
         with self.lock:
             if self._network_previous and totals:
                 elapsed = now - self._network_at
@@ -456,6 +459,16 @@ class Station:
             else:
                 self.network = [None, None]
             self._network_at, self._network_previous = now, totals
+            self._live.append((now, vitals['cpuPercent'], vitals['memoryPercent'],
+                               vitals['diskPercent'], *self.network))
+
+    def live_history(self):
+        # Return relative seconds so client and server clocks need not agree.
+        with self.lock:
+            now = time.monotonic()
+            self._watch_until = now + 10
+            return dict(points=[[t - now, *values] for t, *values in self._live
+                                if 0 <= now - t <= 60])
 
     def background(self):
         if 'watchdog' in self.notifications.channels:

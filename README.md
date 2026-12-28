@@ -18,7 +18,13 @@ Use the Windows PC you want to monitor. You need a browser and **[Python 3.10 or
 4. **Click Review changes → Save settings → Start dashboard.** New checks only observe. If you already have a configuration, the wizard keeps your existing checks and recovery permissions.
 5. **Open [http://127.0.0.1:8000](http://127.0.0.1:8000)** on that PC when the console says it is listening. Choose **Monitor** to see your first readings.
 
-**Next time**, double-click `Start-ServerByte.cmd` and open the same address. You can close the browser while monitoring continues. Keep the console open, or [set up optional sign-in startup](docs/setup.md#optional-sign-in-startup).
+### Run without an open terminal
+
+After saving settings, choose **Finish** and double-click **[Desktop-ServerByte.cmd](Desktop-ServerByte.cmd)**. If you already started the console, press Ctrl+C there first. Use only one monitor at a time, including [scheduled startup](docs/setup.md#optional-sign-in-startup). The desktop launcher needs Python with Tcl/Tk and `pythonw.exe`.
+
+- **Open monitor** opens the charts. **Settings** opens alert thresholds, electricity estimates and companion preferences in your browser. Viewer accounts cannot edit settings.
+- **Minimise to tray** or close the window to keep monitoring. Click the ServerByte snowman near the clock (check hidden icons) to restore it. Choose **Exit ServerByte** to stop it.
+- If the tray is unavailable, minimise to the taskbar. The existing `Start-ServerByte.cmd` console launcher and scheduled task remain independent alternatives. Desktop mode lasts until you exit or sign out.
 
 **Using a phone or another computer?** [Set up private viewing](#access-your-server-information-remotely) first. The default local dashboard has full controls. Keep it on a trusted machine.
 
@@ -27,8 +33,10 @@ Use the Windows PC you want to monitor. You need a browser and **[Python 3.10 or
 | View | What you can do |
 | --- | --- |
 | **Companion** | Check CPU, memory and storage at a glance. Name the companion, choose one of five scenes and unlock accessories. |
-| **Monitor** | Compare 24 hours, 7 days or 30 days of readings. See service response times, observed outages, network traffic and optional Docker inventory. |
+| **Monitor** | Select **Live · 1 min** for a rolling minute of CPU, memory, storage use and network traffic. Compare 24 hours, 7 days or 30 days of readings. See service response times, observed outages, network traffic and optional Docker inventory. |
 | **Developer** | Review incidents and daily reports, download diagnostics or simulate an overload in an isolated diary queue. |
+
+Live graphs refresh every two seconds while visible. The first minute can be sparse because idle network samples are 15 seconds apart. Missing readings leave gaps. Service checks keep their configured intervals. Select a longer range to see availability.
 
 History builds while ServerByte runs, even with the browser closed. Gaps in monitoring are excluded from availability. On Windows, allow two samples for [physical disk rates](docs/monitoring.md#read-windows-storage). Unavailable mappings stay blank. Temperature and drive failure prediction depend on hardware and are off by default.
 

@@ -259,7 +259,9 @@ class Handler(SimpleHTTPRequestHandler):
                                 services=self.pet.station.healthy_count()))
         elif path == '/api/history':
             days = parse_qs(urlsplit(self.path).query).get('days', ['1'])[0]
-            if days in ('1', '7', '30'):
+            if days == 'live':
+                self.send_json(self.pet.station.live_history())
+            elif days in ('1', '7', '30'):
                 self.send_json(self.pet.station.history(int(days)))
             else:
                 self.send_error(400)
@@ -391,14 +393,14 @@ class DashboardServer(ThreadingHTTPServer):
         super().server_bind()
 
 
-def main():
+def main(argv=None, *, ready=None):
     parser = argparse.ArgumentParser(description='Run the ServerByte snow globe.')
     parser.add_argument('--host', default='127.0.0.1', choices=['127.0.0.1'])
     parser.add_argument('--port', type=int, default=8000)
     parser.add_argument('--note-interval', type=int, default=60)
     parser.add_argument('--docker-warmup', type=int, default=0, metavar='SECONDS')
     parser.add_argument('--require-config', action='store_true')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not 0 <= args.docker_warmup <= 1800:
         parser.error('--docker-warmup must be between 0 and 1800 seconds')
     if args.note_interval < 1:
@@ -409,14 +411,14 @@ def main():
     access = Access(cfg)
     try:
         with recovery_controller(cfg):
-            serve(args, cfg, access)
+            serve(args, cfg, access, ready=ready)
     except BlockingIOError:
         parser.error('Another recovery controller is active. Stop it before starting this instance.')
     except sqlite3.Error:
         parser.error('Cannot open the monitor database. Check for another instance or storage errors.')
 
 
-def serve(args, cfg, access):
+def serve(args, cfg, access, *, ready=None):
     pet = Pet(Path(setting('DATA_DIR', ROOT / '.data')))
     pet.station = Station(pet, cfg, docker_warmup=args.docker_warmup)
     with DashboardServer((args.host, args.port), partial(Handler, pet=pet, access=access)) as server:
@@ -428,6 +430,8 @@ def serve(args, cfg, access):
             threading.Thread(target=pet.trigger.run_loop, daemon=True).start()
         print(f'ServerByte is listening at http://{args.host}:{server.server_port}', flush=True)
         try:
+            if ready is not None:
+                ready(server, pet)
             server.serve_forever(poll_interval=2)
         except KeyboardInterrupt:
             pass

@@ -60,6 +60,12 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.goto(url)
         expect(page.locator('.brand')).to_have_text('ServerByte')
         expect(page.locator('#greeting')).to_contain_text('Frost')
+        page.click('#settings')
+        expect(page.locator('#preferences')).to_be_visible()
+        page.click('#cancel')
+        page.goto(url + '/#settings')
+        expect(page.locator('#preferences')).to_be_visible()
+        page.click('#cancel')
         for theme in ('spring', 'summer', 'autumn', 'city', 'winter'):
             page.select_option('#theme', theme)
             expect(page.locator('body')).to_have_attribute('data-theme', theme)
@@ -154,7 +160,14 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                     expect(page.locator('#checks')).to_contain_text('Last successful snapshot')
                     expect(page.locator('#checks')).to_contain_text('Restore unverified')
                     expect(page.locator('#checks')).to_contain_text('Syncthing incomplete · Peer <100%')
+                    page.click('[data-days="live"]')
+                    expect(page.locator('#charts svg[aria-label*="last minute"]')).to_have_count(4)
+                    expect(page.locator('#live-range')).to_be_visible()
+                    expect(page.locator('#history-availability')).to_be_hidden()
+                    expect(page.locator('#charts circle').first).to_be_visible(timeout=6500)
                     page.click('[data-days="30"]')
+                    expect(page.locator('#history-availability')).to_be_visible()
+                    expect(page.locator('#charts svg[aria-label*="30 days"]')).to_have_count(4)
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width, view)
             second_drive.update(free=250_000_000_000, total=1_000_000_000_000, disk=1,
                                 temperatureC=None, failurePredicted=None)
@@ -187,7 +200,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             expect(page.locator('#viewer')).to_be_visible()
             expect(page.locator('#pet')).to_be_visible()
             expect(page.locator('#greeting')).to_contain_text('Frost')
-            for selector in ('#poke', '#edit', '#theme', '#developer', 'nav a[href="#developer"]'):
+            for selector in ('#settings', '#poke', '#edit', '#theme', '#developer', 'nav a[href="#developer"]'):
                 expect(page.locator(selector)).to_be_hidden()
             page.click('nav a[href="#monitor"]')
             expect(page.locator('#charts svg')).to_have_count(4)

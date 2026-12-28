@@ -10,7 +10,7 @@
 <header><div class="wrap bar">
 <a class="brand" href="#pet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1v22M2 6l20 12M2 18L22 6M8 3l4 4 4-4M8 21l4-4 4 4M2 11l5-2-1-5M22 11l-5-2 1-5M2 13l5 2-1 5M22 13l-5 2 1 5"/></svg>ServerByte</a>
 <nav><a href="#pet">Companion</a><a href="#monitor">Monitor</a><a href="#developer" data-admin>Developer</a></nav>
-<div class="tools"><span id="viewer" class="tag" hidden>Read-only</span><span id="live" class="tag">Connecting</span></div>
+<div class="tools"><button class="limits" id="settings" data-admin>Settings</button><span id="viewer" class="tag" hidden>Read-only</span><span id="live" class="tag">Connecting</span></div>
 </div></header>
 <main class="wrap">
 <div id="warning" role="alert" hidden></div>
@@ -31,11 +31,12 @@
 <article><div class="line"><h2>Achievements</h2><span id="streak"></span></div><div id="medals"></div></article>
 </section>
 <section id="monitor" hidden>
-<div class="line title"><h1>Server health</h1><div id="period" class="tools"><button data-days="1" class="primary">24 hours</button><button data-days="7">7 days</button><button data-days="30">30 days</button></div></div>
+<div class="line title"><h1>Server health</h1><div id="period" class="tools"><button data-days="live">Live · 1 min</button><button data-days="1" class="primary">24 hours</button><button data-days="7">7 days</button><button data-days="30">30 days</button></div></div>
+<p id="live-range" hidden>Last 60 seconds · Updates every 2 seconds. Gaps indicate missing samples. Service checks keep their usual schedule.</p>
 <div class="pair" id="charts"></div>
 <article id="windows-storage" hidden><h2>Windows drives</h2><div id="drives"></div></article>
 <article><h2>Service checks</h2><div id="checks"></div></article>
-<article><h2>Availability</h2><div id="availability"></div></article>
+<article id="history-availability"><h2>Availability</h2><div id="availability"></div></article>
 <article data-admin><div class="line"><h2>Containers</h2><span id="docker"></span></div><div id="containers"></div></article>
 <div class="pair" data-admin><article><h2>Power estimate</h2><p id="cost"></p><button class="limits">Edit estimates</button></article><article><h2>Other servers</h2><div id="peers"></div></article></div>
 </section>
