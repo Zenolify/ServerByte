@@ -1,11 +1,14 @@
 import json
 import os
+from settings_env import setting
 import queue
 import threading
 import time
 from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.request import Request
 from uuid import uuid4
+
+from outbound import open_without_redirects as urlopen, read_json_response, validate_base_url
 
 
 API_URL = 'https://api.trigger.dev'
@@ -18,7 +21,7 @@ class TriggerRecovery:
     def __init__(self, stop):
         self.stop = stop
         self.key = os.environ.get('TRIGGER_SECRET_KEY', '').strip()
-        self.allow_demo = os.environ.get('FROSTBYTE_TRIGGER_DEMO') == '1'
+        self.allow_demo = setting('TRIGGER_DEMO') == '1'
         self.demo_sent = False
         self.lock = threading.Lock()
         self.work = queue.Queue(maxsize=1)
@@ -45,12 +48,13 @@ class TriggerRecovery:
             self.state.update(values)
 
     def request(self, path, data=None):
+        validate_base_url(API_URL)
         body = json.dumps(data).encode() if data is not None else None
         request = Request(API_URL + path, data=body, headers={
             'Authorization': f'Bearer {self.key}', 'Content-Type': 'application/json',
         })
         with urlopen(request, timeout=5) as response:
-            return json.load(response)
+            return read_json_response(response)
 
     def run_loop(self):
         while not self.stop.is_set():

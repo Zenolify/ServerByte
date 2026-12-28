@@ -1,24 +1,140 @@
 import argparse
+import base64
+import hmac
+import io
+import ipaddress
+import math
+import re
 import json
 import os
+from settings_env import setting
+import socket
+import sqlite3
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit, parse_qs
+from time import monotonic
+from urllib.parse import urlsplit, urlunsplit, parse_qs
 
 import integrations
+from controller import recovery_controller
+from local_files import PUBLIC_DIRECTORY, checked_directory, open_regular
 from station import Station
 
 from pet import Pet
 
 
 ROOT = Path(__file__).resolve().parent
-PUBLIC = ROOT / 'public'
+PUBLIC = PUBLIC_DIRECTORY
+
+
+class FailedAuth:
+    # Track local and private access separately. Proxied requests can share
+    # a socket address and forwarded headers cannot establish identity.
+    limit = 12
+    window_seconds = 30
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.failures = 0
+        self.expires = 0
+
+    def check(self, access, header):
+        if not header:
+            return None, 0
+        with self.lock:
+            now = monotonic()
+            if now >= self.expires:
+                self.failures = 0
+            if self.failures >= self.limit:
+                return None, math.ceil(self.expires - now)
+            role = access.role(header)
+            if role is None:
+                if self.failures == 0:
+                    self.expires = now + self.window_seconds
+                self.failures += 1
+            return role, 0
+
+
+class Access:
+    """Authenticate every request when private viewing is enabled, including assets."""
+    def __init__(self, cfg):
+        enabled = cfg.get('privateAccess', False)
+        self.host = cfg.get('privateHost')
+        self.viewer = self.admin = None
+        self.local_failures = FailedAuth()
+        self.private_failures = FailedAuth()
+        if type(enabled) is not bool:
+            raise ValueError('privateAccess must be a boolean')
+        viewer = setting('VIEW_PASSWORD')
+        admin = setting('ADMIN_PASSWORD')
+        if not enabled:
+            if 'privateHost' in cfg or viewer is not None or admin is not None:
+                raise ValueError('Set privateAccess to true before configuring dashboard access')
+            return
+        if 'privateHost' in cfg:
+            label = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+            if (not isinstance(self.host, str) or len(self.host) > 253
+                    or not re.fullmatch(rf'(?:{label}\.)+[a-z]{{2,63}}', self.host)
+                    or self.host.endswith('.localhost')):
+                raise ValueError('privateHost must be an exact lowercase private DNS name')
+        self.viewer = self.credential('viewer', viewer)
+        if admin is not None:
+            if admin == viewer:
+                raise ValueError('Dashboard passwords must be different')
+            self.admin = self.credential('admin', admin)
+
+    @staticmethod
+    def credential(user, password):
+        if not password or not re.fullmatch('[a-zA-Z0-9_-]{32,128}', password):
+            raise ValueError(f'Set a random 32–128 character URL-safe {user} password in the environment')
+        return base64.b64encode(f'{user}:{password}'.encode('ascii'))
+
+    def role(self, header):
+        if self.viewer is None:
+            return 'admin'
+        scheme, _, value = header.partition(' ')
+        if scheme.lower() == 'basic':
+            supplied = value.encode('latin-1')
+            if hmac.compare_digest(self.viewer, supplied):
+                return 'viewer'
+            if self.admin and hmac.compare_digest(self.admin, supplied):
+                return 'admin'
+        return None
+
+
+class RequestReader(io.RawIOBase):
+    """Limit the total time allowed to send one HTTP request."""
+
+    def __init__(self, connection, idle_timeout, request_timeout):
+        super().__init__()
+        self.connection = connection
+        self.idle_timeout = idle_timeout
+        self.deadline = monotonic() + request_timeout
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        remaining = self.deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        self.connection.settimeout(min(self.idle_timeout, remaining))
+        return self.connection.recv_into(buffer)
 
 
 class Handler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, pet, **kwargs):
+    timeout = 5
+    request_timeout = 15
+
+    def setup(self):
+        super().setup()
+        self.rfile.close()
+        self.rfile = io.BufferedReader(RequestReader(self.connection, self.timeout, self.request_timeout))
+
+    def __init__(self, *args, pet, access, **kwargs):
+        self.access = access
         self.pet = pet
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
 
@@ -27,11 +143,16 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(status)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
         self.end_headers()
         self.wfile.write(body)
 
+    def log_message(self, fmt, *args):
+        # The default handler logs raw request targets, including query strings.
+        pass
+
     def end_headers(self):
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Referrer-Policy', 'same-origin')
         self.send_header('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'")
         self.send_header('X-Content-Type-Options', 'nosniff')
         super().end_headers()
@@ -41,13 +162,80 @@ class Handler(SimpleHTTPRequestHandler):
             return False
         port = self.server.server_port
         host = self.headers.get('Host', '')
-        trusted = host in (f'127.0.0.1:{port}', f'localhost:{port}')
-        if (not trusted or self.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site')
-                or any(h in self.headers for h in ('Forwarded', 'X-Forwarded-For', 'X-Real-IP'))
-                or (self.command == 'POST' and self.headers.get('Origin') != 'http://' + host)):
+        private = host == self.access.host
+        expected = ('https://' if private else 'http://') + host
+        origins = self.headers.get_all('Origin', [])
+        sites = self.headers.get_all('Sec-Fetch-Site', [])
+        if (self.headers.get_all('Host') != [host]
+                or (private and self.access.viewer is None)
+                or (not private and (
+                    not ipaddress.ip_address(self.client_address[0]).is_loopback
+                    or host not in (f'127.0.0.1:{port}', f'localhost:{port}')))
+                or not self.path.startswith('/') or self.headers.defects
+                or len(self.headers.get_all('Authorization', [])) > 1
+                or sites and sites not in (['same-origin'], ['none'])
+                or origins and origins != [expected]
+                or any(h.lower().startswith(('forwarded', 'x-forwarded-', 'x-real-ip', 'cf-'))
+                       for h in self.headers)):
+            self.send_error(403)
+            return False
+        if self.access.viewer is None:
+            role, retry = 'admin', 0
+        else:
+            failures = self.access.private_failures if private else self.access.local_failures
+            role, retry = failures.check(self.access, self.headers.get('Authorization', ''))
+        if retry:
+            self.send_response(429)
+            self.send_header('Retry-After', str(retry))
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return False
+        if role is None:
+            self.send_response(401)
+            self.send_header('WWW-Authenticate', 'Basic realm="ServerByte"')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return False
+        self.viewer = role == 'viewer'
+        path = urlsplit(self.path).path
+        if ((private and not self.viewer)
+                or (self.command == 'POST' and origins != [expected])
+                or (self.viewer and (self.command not in ('GET', 'HEAD')
+                                     or path not in ('/', '/index.html', '/app.js', '/style.css',
+                                                     '/scene.js', '/serverbyte.png', '/favicon.ico',
+                                                     '/api/state', '/api/history', '/api/summary')))):
             self.send_error(403)
             return False
         return True
+
+    def viewer_state(self, view):
+        # Never request inventory or load the developer view for a viewer.
+        state = self.pet.station.snapshot('monitor' if view == 'monitor' else 'pet')
+        pet = self.pet.snapshot()
+        settings = {k: state['settings'][k] for k in ('name', 'theme', 'hat', 'cpu', 'ram', 'disk')}
+        services = {}
+        for name, row in state['services'].items():
+            incident = row['incident']
+            services[name] = {k: row[k] for k in ('ok', 'ms', 'detail', 'maintenance',
+                                                   'maintenanceWindow') if k in row}
+            services[name]['activity'] = {k: v for k, v in row['activity'].items()
+                                          if type(v) in (bool, int, float) and k in (
+                                              'streams', 'transcoding', 'assets', 'newAssets', 'storageBytes',
+                                              'failedJobs', 'activeJobs', 'jobsUnavailable', 'lastSync',
+                                              'syncFailures', 'certificateDays', 'spotifyConfigured', 'ageSeconds',
+                                              'playersOnline', 'playersMax', 'lastBackup',
+                                              'backupAgeSeconds', 'syncPercent')}
+            version = row['activity'].get('version')
+            if isinstance(version, str) and re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,3}){1,2}', version):
+                services[name]['activity']['version'] = version
+            services[name]['incident'] = {k: incident[k] for k in ('since', 'outageSeconds', 'lastOutageSeconds')
+                                           if k in incident}
+        return dict(readOnly=True, vitals=pet['vitals'], pokes=pet['pokes'], notes=[],
+                    recovery={'resting': pet['recovery']['resting']}, services=services, settings=settings,
+                    progress=state['progress'], system=state['system'], alerts=state['alerts'],
+                    unconfirmedAlerts=state['unconfirmedAlerts'],
+                    persisted=state['persisted'], lastCheck=state['lastCheck'], network=state.get('network', []),
+                    drives=state.get('drives', {}), containers={}, peers={}, docker='Unavailable')
 
     def do_GET(self):
         path = urlsplit(self.path).path
@@ -56,9 +244,15 @@ class Handler(SimpleHTTPRequestHandler):
             if view not in ('pet', 'monitor', 'developer', 'all'):
                 self.send_error(400)
                 return
-            if view in ('monitor', 'all'):
-                self.pet.station.request_inventory()
-            self.send_json({**self.pet.snapshot(), **self.pet.station.snapshot(view)})
+            if self.viewer:
+                state = self.viewer_state(view)
+            else:
+                if view in ('monitor', 'all'):
+                    self.pet.station.request_inventory()
+                state = {**self.pet.snapshot(), **self.pet.station.snapshot(view)}
+            if not state['vitals']['hostFresh'] and 'network' in state:
+                state['network'] = [None, None]
+            self.send_json(state)
         elif path == '/api/summary':
             v = self.pet.current_vitals()
             self.send_json(dict(cpu=v['cpuPercent'], ram=v['memoryPercent'], disk=v['diskPercent'],
@@ -90,10 +284,16 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(self.pet.start_demo())
         elif path in ('/api/settings', '/api/ask', '/api/recover'):
             try:
-                length = int(self.headers.get('Content-Length', '0'))
+                lengths = self.headers.get_all('Content-Length', [])
+                if len(lengths) != 1 or self.headers.get('Transfer-Encoding') is not None:
+                    raise ValueError('Send a small JSON object with a content length')
+                length = int(lengths[0])
                 if not 0 < length <= 4096 or self.headers.get_content_type() != 'application/json':
                     raise ValueError('Send a small JSON object')
-                body = json.loads(self.rfile.read(length))
+                raw = self.rfile.read(length)
+                if len(raw) != length:
+                    raise ValueError('Incomplete request body')
+                body = json.loads(raw)
                 if not isinstance(body, dict):
                     raise ValueError('Expected an object')
                 station = self.pet.station
@@ -110,29 +310,123 @@ class Handler(SimpleHTTPRequestHandler):
         else:
             self.send_json({'error': 'Unknown API route'}, 404)
 
-    def list_directory(self, path):
-        self.send_error(404)
+    def send_head(self):
+        target = Path(self.translate_path(self.path))
+        url = urlsplit(self.path)
+        try:
+            if not target.is_relative_to(PUBLIC):
+                raise OSError('Static path is outside the document root')
+            try:
+                checked_directory(target)
+            except OSError:
+                if url.path.endswith('/'):
+                    raise
+                stream, info = open_regular(target)
+            else:
+                if not url.path.endswith('/'):
+                    self.send_response(301)
+                    self.send_header('Location', urlunsplit(url._replace(path=url.path + '/')))
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return None
+                for index in ('index.html', 'index.htm'):
+                    try:
+                        candidate = target / index
+                        stream, info = open_regular(candidate)
+                        target = candidate
+                        break
+                    except OSError:
+                        continue
+                else:
+                    raise FileNotFoundError
+        except OSError:
+            self.send_error(404)
+            return None
+
+        try:
+            self.send_response(200)
+            self.send_header('Content-Type', self.guess_type(str(target)))
+            self.send_header('Content-Length', str(info.st_size))
+            self.send_header('Last-Modified', self.date_time_string(info.st_mtime))
+            self.end_headers()
+        except BaseException:
+            stream.close()
+            raise
+        return stream
+
+
+class DashboardServer(ThreadingHTTPServer):
+    max_connections = 16
+    request_queue_size = 16
+
+    def __init__(self, *args, **kwargs):
+        self.slots = threading.BoundedSemaphore(self.max_connections)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+    def handle_error(self, request, client_address):
+        # Handler exceptions can include raw request data.
+        pass
+
+    def server_bind(self):
+        if os.name == 'nt':
+            # Windows SO_REUSEADDR can allow a second server on an active port.
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Run the Frostbyte snow globe.')
+    parser = argparse.ArgumentParser(description='Run the ServerByte snow globe.')
     parser.add_argument('--host', default='127.0.0.1', choices=['127.0.0.1'])
     parser.add_argument('--port', type=int, default=8000)
     parser.add_argument('--note-interval', type=int, default=60)
+    parser.add_argument('--docker-warmup', type=int, default=0, metavar='SECONDS')
+    parser.add_argument('--require-config', action='store_true')
     args = parser.parse_args()
+    if not 0 <= args.docker_warmup <= 1800:
+        parser.error('--docker-warmup must be between 0 and 1800 seconds')
     if args.note_interval < 1:
         parser.error('--note-interval must be at least one second')
 
-    pet = Pet(Path(os.environ.get('FROSTBYTE_DATA_DIR', ROOT / '.data')))
-    pet.station = Station(pet, integrations.config())
-    with ThreadingHTTPServer((args.host, args.port), partial(Handler, pet=pet)) as server:
+    config_requested = args.require_config or setting('CONFIG') is not None
+    cfg = integrations.config(require_file=config_requested)
+    access = Access(cfg)
+    try:
+        with recovery_controller(cfg):
+            serve(args, cfg, access)
+    except BlockingIOError:
+        parser.error('Another recovery controller is active. Stop it before starting this instance.')
+    except sqlite3.Error:
+        parser.error('Cannot open the monitor database. Check for another instance or storage errors.')
+
+
+def serve(args, cfg, access):
+    pet = Pet(Path(setting('DATA_DIR', ROOT / '.data')))
+    pet.station = Station(pet, cfg, docker_warmup=args.docker_warmup)
+    with DashboardServer((args.host, args.port), partial(Handler, pet=pet, access=access)) as server:
         threading.Thread(target=pet.sample_loop, args=(pet.station.pulse,), daemon=True).start()
         for target in (pet.station.run, pet.station.background):
             threading.Thread(target=target, daemon=True).start()
         threading.Thread(target=pet.note_loop, args=(args.note_interval,), daemon=True).start()
         if pet.trigger.key:
             threading.Thread(target=pet.trigger.run_loop, daemon=True).start()
-        print(f'Frostbyte is listening at http://{args.host}:{server.server_port}', flush=True)
+        print(f'ServerByte is listening at http://{args.host}:{server.server_port}', flush=True)
         try:
             server.serve_forever(poll_interval=2)
         except KeyboardInterrupt:

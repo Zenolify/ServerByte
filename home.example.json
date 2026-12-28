@@ -1,4 +1,13 @@
 {
+  "privateAccess": false,
+  "notifications": {
+    "email": false,
+    "ntfy": false,
+    "watchdog": false,
+    "watchdogIntervalSeconds": 60
+  },
+  "driveHealth": false,
+  "exportMcpHealth": false,
   "services": {
     "Immich": {
       "kind": "immich",

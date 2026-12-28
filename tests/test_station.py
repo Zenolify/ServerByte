@@ -1,14 +1,19 @@
+import json
 import os
+import sqlite3
 import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import host_metrics
 import integrations as io
 from pet import Pet
 from station import Station
+
+
+CONTAINER_ID = 'a' * 64
 
 
 class HomeTests(unittest.TestCase):
@@ -24,6 +29,9 @@ class HomeTests(unittest.TestCase):
     def sample(self, ok=False, offset=0):
         self.s.sample(dict(self.pet.vitals, cpuPercent=25, memoryPercent=25, diskPercent=10),
                       {'TV': dict(ok=ok, detail='probe', ms=9, activity={})}, self.now + offset)
+
+    def inspected(self, status='exited'):
+        return io.ContainerIdentity(CONTAINER_ID, '/player', status), 'summary'
 
     def test_native(self):
         self.assertIsNotNone(host_metrics.network())
@@ -57,10 +65,11 @@ class HomeTests(unittest.TestCase):
     def test_recovery_bounded_and_verified(self):
         for _ in range(3):
             self.sample()
-        with patch.object(io, 'inspect', return_value=('exited', 'summary')), patch.object(io, 'docker') as docker, \
+        with patch.object(io, 'inspect', return_value=self.inspected()), patch.object(io, 'docker') as docker, \
+                patch.object(io, 'inspect_identity', return_value=self.inspected()[0]), \
                 patch.object(io, 'check', return_value={'ok': False}):
             self.s.recover('TV')
-            docker.assert_called_once_with('start', 'player')
+            docker.assert_called_once_with('start', CONTAINER_ID)
             with self.assertRaises(ValueError):
                 self.s.recover('TV')
             self.s.incidents['TV']['until'] = 0
@@ -75,10 +84,156 @@ class HomeTests(unittest.TestCase):
     def test_automatic_recovery_never_restarts_running_container(self):
         for _ in range(3):
             self.sample()
-        with patch.object(io, 'inspect', return_value=('running', 'summary')), patch.object(io, 'docker') as docker:
+        with patch.object(io, 'inspect', return_value=self.inspected('running')), patch.object(io, 'docker') as docker:
             self.s.recover('TV')
             docker.assert_not_called()
             self.assertTrue(self.s.eligible('TV', self.now, True))
+
+    def test_recovery_reverifies_after_probe_and_only_restarts_full_id(self):
+        for _ in range(3):
+            self.sample()
+        inspected = json.dumps([CONTAINER_ID, '/player', 'running'])
+        operations = Mock()
+        operations.docker.side_effect = [inspected, 'fatal private log line\n', inspected, '']
+        operations.check.return_value = {'ok': False}
+        with patch.object(io, 'docker', operations.docker), patch.object(io, 'check', operations.check):
+            self.assertEqual(self.s.recover('TV', manual=True), 'Waiting for two successful checks.')
+        self.assertEqual(operations.mock_calls, [call.docker(*io.DOCKER_IDENTITY, 'player'),
+                                                call.docker('logs', '--tail', '60', CONTAINER_ID),
+                                                call.check(self.spec),
+                                                call.docker(*io.DOCKER_IDENTITY, 'player'),
+                                                call.docker('restart', CONTAINER_ID)])
+        events = str(self.s.snapshot()['events'])
+        self.assertIn('1 error-like lines in last 1', events)
+        self.assertNotIn('private log line', events)
+        self.assertNotIn(CONTAINER_ID, events)
+
+    def test_recovery_rejects_renamed_replaced_missing_or_changed_container(self):
+        for _ in range(3):
+            self.sample()
+        original = json.dumps([CONTAINER_ID, '/player', 'exited'])
+        for changed in ([CONTAINER_ID, '/new-name', 'exited'], ['b' * 64, '/player', 'exited'],
+                        [CONTAINER_ID, '/player', 'running'], None):
+            with self.subTest(changed=changed):
+                self.s.incidents['TV'].update(attempts=0, until=0)
+                reply = OSError('private engine error') if changed is None else json.dumps(changed)
+                with patch.object(io, 'docker', side_effect=[original, '', reply]) as docker, \
+                        patch.object(io, 'check', return_value={'ok': False}):
+                    self.s.recover('TV')
+                self.assertEqual(docker.call_args_list, [call(*io.DOCKER_IDENTITY, 'player'),
+                                                        call('logs', '--tail', '60', CONTAINER_ID),
+                                                        call(*io.DOCKER_IDENTITY, 'player')])
+                self.assertGreater(self.s.incidents['TV']['until'], self.now)
+                self.assertNotIn('private engine error', str(self.s.snapshot()['events']))
+
+    def test_unverified_initial_identity_skips_logs_and_probe(self):
+        for _ in range(3):
+            self.sample()
+        for identity in ([CONTAINER_ID[:12], '/player', 'exited'], [CONTAINER_ID, '/players', 'exited'],
+                         [CONTAINER_ID, 'player', 'exited'], [CONTAINER_ID, '/player', 'private state']):
+            with self.subTest(identity=identity):
+                self.s.incidents['TV'].update(attempts=0, until=0)
+                with patch.object(io, 'docker', return_value=json.dumps(identity)) as docker, \
+                        patch.object(io, 'check') as probe:
+                    self.assertEqual(self.s.recover('TV'), 'Docker request failed.')
+                docker.assert_called_once_with(*io.DOCKER_IDENTITY, 'player')
+                probe.assert_not_called()
+
+    def test_shutdown_during_identity_reverification_withholds_action(self):
+        for _ in range(3):
+            self.sample()
+
+        def shutdown(_):
+            self.pet.stop.set()
+            return self.inspected()[0]
+
+        with patch.object(io, 'inspect', return_value=self.inspected()), \
+                patch.object(io, 'check', return_value={'ok': False}), \
+                patch.object(io, 'inspect_identity', side_effect=shutdown), patch.object(io, 'docker') as docker:
+            self.assertEqual(self.s.recover('TV'), 'Check paused. No action taken.')
+        docker.assert_not_called()
+        self.assertEqual(self.s.incidents['TV']['attempts'], 0)
+
+    def test_idle_and_failed_worker_start_do_not_queue_work(self):
+        with patch('station.threading.Thread') as worker:
+            self.sample(True)
+            self.s.request_recovery()
+            worker.assert_not_called()
+            for _ in range(3):
+                self.sample()
+            worker.return_value.start.side_effect = RuntimeError
+            self.s.request_recovery()
+            self.assertFalse(self.s._recovery_busy)
+            self.assertEqual(self.s.incidents['TV']['attempts'], 0)
+            self.s.request_recovery()
+            self.assertEqual(worker.call_count, 2)
+
+    def test_reopened_incident_does_not_inherit_an_old_action(self):
+        for _ in range(3):
+            self.sample()
+
+        def reopen(_):
+            self.sample(True)
+            self.sample(True)
+            for _ in range(3):
+                self.sample()
+            return self.inspected('running')
+
+        with patch.object(io, 'inspect', side_effect=reopen), patch.object(io, 'docker') as docker:
+            self.s.recover('TV', manual=True)
+            docker.assert_not_called()
+        incident = self.s.incidents['TV']
+        self.assertEqual(incident['attempts'], 0)
+        self.assertFalse(incident['blocked'])
+
+    def test_failed_reservation_disables_actions_until_persistence_recovers(self):
+        for _ in range(3):
+            self.sample()
+        with patch.object(self.s, 'save', side_effect=sqlite3.OperationalError), patch.object(io, 'inspect') as inspect:
+            with self.assertRaises(sqlite3.Error):
+                self.s.recover('TV')
+            inspect.assert_not_called()
+        self.assertFalse(self.s.persist)
+        self.assertFalse(self.s.busy)
+        self.sample()
+        self.assertTrue(self.s.persist)
+
+    def test_shutdown_during_inspection_withholds_action(self):
+        for _ in range(3):
+            self.sample()
+
+        def shutdown(_):
+            self.pet.stop.set()
+            return self.inspected()
+
+        with patch.object(io, 'inspect', side_effect=shutdown), patch.object(io, 'check') as check, \
+                patch.object(io, 'docker') as docker:
+            self.s.recover('TV')
+            check.assert_not_called()
+            docker.assert_not_called()
+
+    def test_stale_streak_and_probe_exception_cannot_authorize_actions(self):
+        self.sample(offset=-120)
+        self.sample(offset=-105)
+        self.sample()
+        self.assertEqual(self.s.incidents['TV']['fails'], 1)
+        with patch.object(io, 'check', side_effect=RuntimeError('private')):
+            item = self.s.probe(self.spec)
+        self.assertIsNone(item['ok'])
+        self.assertEqual(item['detail'], 'Probe unavailable')
+        self.s.sample(self.pet.vitals, {'TV': item}, self.now)
+        self.assertEqual(self.s.incidents['TV']['fails'], 0)
+
+    def test_contradictory_immediate_probe_keeps_retry_throttle(self):
+        for _ in range(3):
+            self.sample()
+        with patch.object(io, 'inspect', return_value=self.inspected()), \
+                patch.object(io, 'check', return_value={'ok': True}), patch.object(io, 'docker') as docker:
+            self.s.recover('TV')
+            docker.assert_not_called()
+            self.sample()
+            self.assertFalse(self.s.eligible('TV', self.now, False))
+            self.assertGreater(self.s.incidents['TV']['until'], self.now)
 
     def test_retention_and_rewards(self):
         self.sample(True, -31 * 86400)
@@ -103,19 +258,33 @@ class HomeTests(unittest.TestCase):
             self.assertEqual(result['activity']['assets'], 13)
             self.assertTrue(result['activity']['jobsUnavailable'])
 
+    def test_missing_or_malformed_immich_counts_cannot_become_zero(self):
+        spec = dict(kind='immich', port=2283, jobsPath='/api/jobs')
+        for jobs in (b'{}', b'{"q":{"jobCounts":{"active":1,"failed":false}}}',
+                     b'{"q":{"jobCounts":{"active":1,"failed":0.5}}}'):
+            replies = [b'{"res":"pong"}', b'{"photos":2,"videos":1,"usage":3}', jobs]
+            with patch.dict(os.environ, IMMICH_API_KEY='test'), patch.object(io, 'request', side_effect=replies):
+                result = io.check(spec)
+                self.assertTrue(result['ok'])
+                self.assertTrue(result['activity']['jobsUnavailable'])
+                self.assertNotIn('failedJobs', result['activity'])
+
     def test_maintenance_cancels_pending_action(self):
         for _ in range(3):
             self.sample()
-        with patch.object(io, 'inspect', return_value=('exited', 'summary')), patch.object(io, 'docker') as docker, \
+        with patch.object(io, 'inspect', return_value=self.inspected()), patch.object(io, 'docker') as docker, \
                 patch.object(io, 'check', return_value={'ok': False, 'maintenance': True}):
             self.s.recover('TV')
             docker.assert_not_called()
+        self.assertEqual(self.s.incidents['TV']['fails'], 0)
+        self.sample()
+        self.assertFalse(self.s.eligible('TV', self.now, True))
 
     def test_observe_only_reviews_once_without_changes(self):
         self.spec['policy'] = 'observe'
         for _ in range(3):
             self.sample()
-        with patch.object(io, 'inspect', return_value=('running', '0 errors')) as inspect, \
+        with patch.object(io, 'inspect', return_value=self.inspected('running')) as inspect, \
                 patch.object(io, 'docker') as docker:
             self.s.review('TV')
             self.s.review('TV')
@@ -132,6 +301,7 @@ class HomeTests(unittest.TestCase):
     def test_fresh_probes_required_after_restart(self):
         for _ in range(3):
             self.sample()
+        self.s.db.close()
         other = Station(self.pet, self.s.cfg)
         self.addCleanup(other.db.close)
         other.sample(self.pet.vitals, self.s.services, self.now)

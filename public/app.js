@@ -2,6 +2,7 @@ const $=id=>document.getElementById(id)
 const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>'&#'+ch.charCodeAt(0)+';')
 const pct=n=>n==null?'—':Number(n).toFixed(1).replace(/\.0$/,'')+'%'
 const bytes=n=>n==null?'—':n>=1e9?(n/1e9).toFixed(1)+' GB':n>=1e6?(n/1e6).toFixed(1)+' MB':Math.round(n/1000)+' KB'
+const rate=n=>n<1000?n+' B/s':bytes(n)+'/s'
 const age=n=>n>=86400?Math.floor(n/86400)+'d '+Math.floor(n/3600%24)+'h':n>=3600?Math.floor(n/3600)+'h '+Math.floor(n/60%60)+'m':Math.floor(n/60)+'m '+Math.floor(n%60)+'s'
 const time=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
 const row=(title,info,end='')=>'<div class="row"><div><b>'+esc(title)+'</b><div class="sub">'+esc(info)+'</div></div>'+end+'</div>'
@@ -29,6 +30,7 @@ function toast(msg){
 }
 function mode(s){
   const items=Object.values(s.services),v=s.vitals,o=s.settings
+  if(v.hostFresh===false)return ['warn','Waiting for host readings']
   if(items.some(i=>i.busy||i.incident.acted&&i.incident.since&&i.incident.until>Date.now()/1000+240))return ['fix','Checking recovery']
   if(v.cpuPercent>=o.cpu)return ['cpu','Working hard']
   if(v.memoryPercent>=o.ram)return ['ram','Memory is filling up']
@@ -41,21 +43,62 @@ function mode(s){
 }
 function details(item){
   const info=[item.detail]
+  if(item.detail==='Java status'){
+    const {playersOnline,playersMax,version}=item.activity
+    info.push(version?'Version '+version:'Version unavailable')
+    info.push(playersOnline==null?'Player count unavailable':playersOnline+'/'+playersMax+' players')
+  }
   if(item.ms!=null)info.push(item.ms+' ms')
   const labels={streams:'streams',transcoding:'transcoding',assets:'photos & videos',newAssets:'new',activeJobs:'active jobs',failedJobs:'failed jobs',certificateDays:'days of TLS left',syncFailures:'sync errors'}
   for(const [k,v] of Object.entries(item.activity)){
     if(k==='spotifyConfigured')info.push(v?'Spotify configured':'Spotify setup needed')
     if(k==='storageBytes')info.push(bytes(v)+' used')
     if(k==='lastSync')info.push('Last sync '+new Date(v*1000).toLocaleString())
+    if(k==='lastBackup')info.push('Last successful snapshot '+new Date(v*1000).toLocaleString())
+    if(k==='backupAgeSeconds')info.push(age(v)+' ago · Restore unverified')
+    if(k==='syncPercent')info.push('Peer '+(v>99.9&&v<100?'<100%':pct(v)))
+    if(k==='ageSeconds')info.push('Heartbeat age '+age(v))
     if(k==='jobsUnavailable')info.push('Job stats unavailable')
     if(labels[k])info.push(v+' '+labels[k])
   }
   return info.join(' · ')
 }
+function serviceStatus(item){
+  if(item.maintenance && item.ok==null)return tag('Maintenance')
+  if(item.ok==null)return tag('Waiting')
+  if(/^(Kopia|Syncthing) /.test(item.detail))return item.ok?tag('OK','good'):tag('Check','bad')
+  return item.ok?tag('Online','good'):tag('Failed','bad')
+}
+function serviceDetails(item){
+  const {outageSeconds,lastOutageSeconds}=item.incident
+  const info=[details(item)]
+  if(item.ok===false && outageSeconds!=null)info.push('Observed outage '+age(outageSeconds))
+  if(item.maintenance && item.ok==null && outageSeconds>0)info.push('Observed outage before pause '+age(outageSeconds))
+  if(lastOutageSeconds!=null)info.push('Last observed outage '+age(lastOutageSeconds))
+  if(item.maintenanceWindow)info.push('Daily maintenance '+item.maintenanceWindow+' server time')
+  return info.join(' · ')
+}
+function driveRow(letter,drive){
+  if(drive.total==null || drive.free==null)return row(letter,'Fixed volume unavailable')
+  const info=[bytes(drive.free)+' free of '+bytes(drive.total)]
+  if(drive.disk!=null)info.push('Physical disk '+drive.disk)
+  if(drive.readBps!=null && drive.writeBps!=null){
+    info.push('Read '+rate(drive.readBps),'Write '+rate(drive.writeBps))
+  }else info.push('Physical disk I/O unavailable')
+  if('temperatureC' in drive)info.push(drive.temperatureC==null?'Temperature unavailable':drive.temperatureC+' °C')
+  if('failurePredicted' in drive){
+    const prediction=drive.failurePredicted
+    info.push(prediction==null?'Failure prediction unavailable':prediction?'Failure predicted':'No failure predicted')
+  }
+  const used=drive.total>0?tag(pct(100*(drive.total-drive.free)/drive.total)+' used',drive.failurePredicted?'bad':''):''
+  return row(letter,info.join(' · '),used)
+}
 function render(){
   const s=state,v=s.vitals,o=s.settings,p=s.progress,services=Object.entries(s.services)
   const stale=s.lastCheck&&Date.now()/1000-s.lastCheck>90
-  const warnings=[...s.alerts,...services.filter(([,i])=>i.incident.since).map(([n])=>n+' incident')]
+  const pending=new Set(s.unconfirmedAlerts)
+  const warnings=[...s.alerts.map(a=>pending.has(a)?a+' (awaiting reading)':a),...services.filter(([,i])=>i.incident.since).map(([n])=>n+' incident')]
+  if(v.hostFresh===false)warnings.unshift('Host readings unavailable or stale')
   if(!s.persisted)warnings.push('History write failed')
   if(stale)warnings.push('Service checks are stale')
   $('warning').hidden=!warnings.length
@@ -67,7 +110,7 @@ function render(){
   if(page==='pet'){
     const [action,mood]=mode(s)
     if(document.activeElement!==$('theme'))$('theme').value=o.theme
-    $('eyebrow').textContent=s.system.toUpperCase()+'  /  UP '+age(v.uptimeSeconds).toUpperCase()
+    $('eyebrow').textContent=s.system.toUpperCase()+'  /  '+(v.uptimeSeconds==null?'UPTIME UNKNOWN':'UP '+age(v.uptimeSeconds).toUpperCase())
     $('greeting').textContent=o.name+'’s '+({winter:'snow village',spring:'blossom garden',summer:'beach',autumn:'woodland',city:'server room'})[o.theme]
     $('mood').textContent=mood
     $('level').textContent='Lv '+(1+Math.floor(p.xp/60))+' · '+p.xp+' XP'
@@ -76,18 +119,27 @@ function render(){
     const metrics=[['Processor',v.cpuPercent,'CPU'],['Memory',v.memoryPercent,bytes(v.memoryTotal)+' total'],['Storage',v.diskPercent,bytes(v.diskFree)+' free']]
     $('cards').innerHTML=metrics.map(([n,value,sub])=>'<article><small>'+n.toUpperCase()+'</small><div class="metric">'+pct(value)+'</div><div class="track"><i style="width:'+(value||0)+'%"></i></div><div class="sub">'+sub+'</div></article>').join('')+
       '<article><small>NETWORK</small><div class="metric">↓ '+bytes(s.network[0])+'/s</div><div class="sub">↑ '+bytes(s.network[1])+'/s · All interfaces</div></article>'
-    update('services',services.map(([n,i])=>row(n,details(i),tag(i.ok==null?'Waiting':i.ok?'Online':'Failed',i.ok==null?'':i.ok?'good':'bad'))).join('')||'<p>No checks configured.</p>')
-    update('notes',s.notes.map(i=>'<div class="row"><span>'+esc(i.text)+'</span><time>'+time(i.time)+'</time></div>').join(''))
-    $('pokes').textContent=s.pokes+(s.pokes===1?' pet':' pets')
+    update('services',services.map(([n,i])=>row(n,details(i),serviceStatus(i))).join('')||'<p>No checks configured.</p>')
+    if(!s.readOnly){
+      update('notes',s.notes.map(i=>'<div class="row"><span>'+esc(i.text)+'</span><time>'+time(i.time)+'</time></div>').join(''))
+      $('pokes').textContent=s.pokes+(s.pokes===1?' pet':' pets')
+    }
     $('streak').textContent=age(p.streak)+' healthy'
     update('medals',[['First hello',s.pokes],['One hour healthy',p.streak>=3600],['First rescue',p.rescues],['100 XP',p.xp>=100]].map(([title,won])=>tag((won?'✓ ':'')+title,won?'won':'')).join(''))
   }
   if(page==='monitor'){
-    $('docker').textContent=s.docker
-    update('containers',Object.entries(s.containers).map(([n,i])=>row(n,[i.status,i.cpu&&'CPU '+i.cpu,i.memory&&'RAM '+i.memory,i.network&&'Net '+i.network].filter(Boolean).join(' · '),tag(i.state,i.state==='running'?'good':''))).join('')||'<p>No container readings.</p>')
-    update('peers',Object.entries(s.peers).map(([n,i])=>row(n,i?'CPU '+pct(i.cpu)+' · RAM '+pct(i.ram)+' · Disk '+pct(i.disk)+' · '+i.services+' online':'Unavailable')).join('')||'<p>Add local forwarded ports in home.json to monitor other servers.</p>')
-    const kwh=o.watts*168/1000
-    $('cost').textContent=o.watts&&o.tariff?kwh.toFixed(2)+' kWh · £'+(kwh*o.tariff/100).toFixed(2)+' per week at '+o.watts+' W and '+o.tariff+'p/kWh.':'Enter average power and your tariff for a weekly estimate.'
+    $('windows-storage').hidden=s.system!=='Windows'
+    if(s.system==='Windows'){
+      update('drives',Object.entries(s.drives||{}).map(([letter,drive])=>driveRow(letter,drive)).join('')||'<p>Drive readings unavailable.</p>')
+    }
+    update('checks',services.map(([n,i])=>row(n,serviceDetails(i),serviceStatus(i))).join('')||'<p>No checks configured.</p>')
+    if(!s.readOnly){
+      $('docker').textContent=s.docker
+      update('containers',Object.entries(s.containers).map(([n,i])=>row(n,[i.status,i.cpu&&'CPU '+i.cpu,i.memory&&'RAM '+i.memory,i.network&&'Net '+i.network].filter(Boolean).join(' · '),tag(i.state,i.state==='running'?'good':''))).join('')||'<p>No container readings.</p>')
+      update('peers',Object.entries(s.peers).map(([n,i])=>row(n,i?'CPU '+pct(i.cpu)+' · RAM '+pct(i.ram)+' · Disk '+pct(i.disk)+' · '+i.services+' online':'Unavailable')).join('')||'<p>Add local forwarded ports in home.json to monitor other servers.</p>')
+      const kwh=o.watts*168/1000
+      $('cost').textContent=o.watts&&o.tariff?kwh.toFixed(2)+' kWh · £'+(kwh*o.tariff/100).toFixed(2)+' per week at '+o.watts+' W and '+o.tariff+'p/kWh.':'Enter average power and your tariff for a weekly estimate.'
+    }
   }
   if(page==='developer'){
     $('checked').textContent=s.lastCheck?'Checked '+time(s.lastCheck*1000):'Starting'
@@ -159,6 +211,14 @@ async function refresh(){
   const timeout=setTimeout(()=>controller.abort(),12000)
   try{
     const next=await api('state?view='+view,null,controller.signal)
+    if(id!==requestId)return
+    document.body.dataset.access=next.readOnly?'viewer':'admin'
+    $('viewer').hidden=!next.readOnly
+    if(next.readOnly && $('preferences').open)$('preferences').close()
+    if(next.readOnly && view==='developer'){
+      navigate()
+      return
+    }
     const diagnostics=view==='developer'?await api('diagnostics',null,controller.signal):null
     if(id!==requestId)return
     state=next
@@ -191,12 +251,17 @@ function syncView(){
 }
 function navigate(){
   page=['monitor','developer'].includes(location.hash.slice(1))?location.hash.slice(1):'pet'
+  if(page==='developer' && document.body.dataset.access==='viewer'){
+    window.history.replaceState(null,'','#pet')
+    page='pet'
+  }
   document.querySelectorAll('main section').forEach(s=>s.hidden=s.id!==page)
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+page))
   syncView()
   window.scrollTo(0,0)
 }
 async function submit(path,body={}){
+  if(document.body.dataset.access!=='admin')return
   try{
     const result=await api(path,body)
     if(result.message&&path!=='ask')toast(result.message)
@@ -236,7 +301,7 @@ $('ask').onsubmit=async e=>{
   $('answer').textContent=result?.message||'Report unavailable.'
 }
 function prefs(){
-  if(!state)return
+  if(!state || document.body.dataset.access!=='admin')return
   const fields=$('prefs').elements
   fields.hat.innerHTML=Object.entries(state.hats).map(([n,x])=>'<option value="'+n+'" '+(x>state.progress.xp?'disabled':'')+'>'+n+' · '+x+' XP</option>').join('')
   for(const [k,v] of Object.entries(state.settings))if(fields.namedItem(k))fields.namedItem(k).value=v

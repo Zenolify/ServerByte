@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -9,21 +10,55 @@ import tempfile
 from playwright.sync_api import sync_playwright, expect
 
 
+def stale_host(route):
+    response = route.fetch()
+    data = response.json()
+    data['vitals'].update(hostFresh=False, cpuPercent=None, memoryPercent=None, diskPercent=None,
+                          memoryTotal=None, diskFree=None, uptimeSeconds=None)
+    data['alerts'] = data['unconfirmedAlerts'] = ['D: drive failure predicted']
+    route.fulfill(response=response, json=data)
+
+
+def monitor_fixture(route, second_drive):
+    response = route.fetch()
+    data = response.json()
+    data.update(system='Windows', drives={
+        'C:': dict(free=128_000_000_000, total=256_000_000_000, disk=0,
+                   readBps=1_500_000, writeBps=0, temperatureC=35, failurePredicted=True),
+        'D:': second_drive,
+    }, services={
+        'Backup <img src=x>': dict(ok=False, detail='Heartbeat stale', activity={'ageSeconds': 3660},
+                                   incident={'outageSeconds': 150, 'lastOutageSeconds': 30}),
+        'Media library': dict(ok=None, detail='Scheduled maintenance', maintenance=True,
+                              maintenanceWindow='03:00-03:30', activity={}, incident={'outageSeconds': 45}),
+        'Game': dict(ok=True, detail='Java status', ms=7, incident={},
+                     activity=dict(version='1.21.4', playersOnline=0, playersMax=20)),
+        'Game proxy': dict(ok=True, detail='Java status', ms=2, incident={}, activity={}),
+        'Photos': dict(ok=False, detail='Kopia snapshot stale', incident={},
+                       activity=dict(lastBackup=1700000000, backupAgeSeconds=90000)),
+        'Peer': dict(ok=False, detail='Syncthing incomplete', incident={}, activity=dict(syncPercent=99.999)),
+        'Web service': dict(ok=True, detail='HTTP 200', ms=5, activity={}, incident={}),
+    })
+    route.fulfill(response=response, json=data)
+
+
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     config = Path(tmp) / 'home.json'
     config.write_text(json.dumps({'services': {}}))
-    env = dict(os.environ, FROSTBYTE_CONFIG=str(config), FROSTBYTE_DATA_DIR=tmp)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('SERVERBYTE_', 'FROSTBYTE_', 'TRIGGER_'))}
+    env.update(SERVERBYTE_CONFIG=str(config), SERVERBYTE_DATA_DIR=tmp)
     server = subprocess.Popen([sys.executable, 'server.py', '--port', '0'], env=env,
                               stdout=subprocess.PIPE, text=True)
     try:
         url = server.stdout.readline().strip().split()[-1]
         assert url.startswith('http://127.0.0.1:')
-        browser = pw.chromium.launch()
+        browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'))
         page = browser.new_page(viewport={'width': 1440, 'height': 960})
         errors = []
         page.on('pageerror', lambda err: errors.append(str(err)))
         page.on('console', lambda msg: print(msg.text) if msg.type == 'error' else None)
         page.goto(url)
+        expect(page.locator('.brand')).to_have_text('ServerByte')
         expect(page.locator('#greeting')).to_contain_text('Frost')
         for theme in ('spring', 'summer', 'autumn', 'city', 'winter'):
             page.select_option('#theme', theme)
@@ -84,6 +119,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(page.locator('#greeting')).to_contain_text('Nimbus')
         page.reload()
         expect(page.locator('#greeting')).to_contain_text('Nimbus')
+        second_drive = dict(free=None, total=None, disk=None, readBps=None, writeBps=None)
+        page.route('**/api/state?view=monitor', lambda route: monitor_fixture(route, second_drive))
         for width in (1440, 375):
             page.set_viewport_size({'width': width, 'height': 840})
             for view in ('pet', 'monitor', 'developer'):
@@ -92,8 +129,35 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 if view == 'monitor':
                     expect(page.locator('#charts svg')).to_have_count(4)
                     expect(page.locator('#cost')).to_contain_text('£1.26')
+                    primary = page.locator('#drives .row').filter(has_text='C:')
+                    expect(primary).to_contain_text('128.0 GB free of 256.0 GB')
+                    expect(primary).to_contain_text('50% used')
+                    expect(primary).to_contain_text('Physical disk 0 · Read 1.5 MB/s · Write 0 B/s')
+                    expect(primary).to_contain_text('35 °C · Failure predicted')
+                    secondary = page.locator('#drives .row').filter(has_text='D:')
+                    if width == 1440:
+                        expect(secondary).to_contain_text('Fixed volume unavailable')
+                    else:
+                        expect(secondary).to_contain_text('Physical disk 1 · Physical disk I/O unavailable')
+                        expect(secondary).to_contain_text('Temperature unavailable · Failure prediction unavailable')
+                    heartbeat = page.locator('#checks .row').filter(has_text='Backup <img src=x>')
+                    expect(heartbeat).to_contain_text('Heartbeat age 1h 1m')
+                    expect(heartbeat).to_contain_text('Observed outage 2m 30s · Last observed outage 0m 30s')
+                    expect(heartbeat.locator('img')).to_have_count(0)
+                    maintenance = page.locator('#checks .row').filter(has_text='Media library')
+                    expect(maintenance).to_contain_text('Observed outage before pause 0m 45s')
+                    expect(maintenance).to_contain_text('Daily maintenance 03:00-03:30 server time')
+                    expect(maintenance.locator('.tag')).to_have_text('Maintenance')
+                    expect(page.locator('#checks').get_by_text('HTTP 200 · 5 ms')).to_be_visible()
+                    expect(page.locator('#checks')).to_contain_text('Java status · Version 1.21.4 · 0/20 players · 7 ms')
+                    expect(page.locator('#checks')).to_contain_text('Version unavailable · Player count unavailable')
+                    expect(page.locator('#checks')).to_contain_text('Last successful snapshot')
+                    expect(page.locator('#checks')).to_contain_text('Restore unverified')
+                    expect(page.locator('#checks')).to_contain_text('Syncthing incomplete · Peer <100%')
                     page.click('[data-days="30"]')
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width, view)
+            second_drive.update(free=250_000_000_000, total=1_000_000_000_000, disk=1,
+                                temperatureC=None, failurePredicted=None)
         page.click('#demo')
         expect(page.locator('#worker')).to_contain_text('paused', timeout=7000)
         expect(page.locator('#worker')).to_contain_text('finished', timeout=16000)
@@ -101,6 +165,53 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert page.request.post(url + '/api/demo').status == 403
         assert page.request.get(url + '/api/report').status == 200
         assert not errors, errors
+        page.close()
+        private = Path(tmp) / 'private'
+        private.mkdir()
+        config = private / 'home.json'
+        config.write_text(json.dumps({'services': {}, 'privateAccess': True}))
+        password = secrets.token_urlsafe(32)
+        env.update(SERVERBYTE_CONFIG=str(config), SERVERBYTE_DATA_DIR=str(private),
+                   SERVERBYTE_VIEW_PASSWORD=password)
+        protected = subprocess.Popen([sys.executable, 'server.py', '--port', '0'], env=env,
+                                     stdout=subprocess.PIPE, text=True)
+        try:
+            url = protected.stdout.readline().strip().split()[-1]
+            assert url.startswith('http://127.0.0.1:')
+            page = browser.new_page(viewport={'width': 375, 'height': 840},
+                                    http_credentials={'username': 'viewer', 'password': password})
+            requests = []
+            page.on('request', lambda req: requests.append((req.method, req.url)))
+            page.on('pageerror', lambda err: errors.append(str(err)))
+            page.goto(url + '/#developer')
+            expect(page.locator('#viewer')).to_be_visible()
+            expect(page.locator('#pet')).to_be_visible()
+            expect(page.locator('#greeting')).to_contain_text('Frost')
+            for selector in ('#poke', '#edit', '#theme', '#developer', 'nav a[href="#developer"]'):
+                expect(page.locator(selector)).to_be_hidden()
+            page.click('nav a[href="#monitor"]')
+            expect(page.locator('#charts svg')).to_have_count(4)
+            expect(page.locator('#checks')).to_contain_text('No checks configured')
+            for selector in ('#containers', '#peers', '#cost'):
+                expect(page.locator(selector)).to_be_hidden()
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.route('**/api/state?view=pet', stale_host)
+            page.click('nav a[href="#pet"]')
+            expect(page.locator('#warning')).to_contain_text('Host readings unavailable or stale')
+            expect(page.locator('#warning')).to_contain_text('D: drive failure predicted (awaiting reading)')
+            expect(page.locator('#eyebrow')).to_contain_text('UPTIME UNKNOWN')
+            expect(page.locator('#mood')).to_have_text('Waiting for host readings')
+            expect(page.locator('#cards .metric').first).to_have_text('—')
+            page.unroute('**/api/state?view=pet', stale_host)
+            page.reload()
+            expect(page.locator('#live')).to_contain_text('Connected')
+            expect(page.locator('#warning')).to_be_hidden()
+            assert all(method == 'GET' and '/api/diagnostics' not in path for method, path in requests)
+            assert not errors, errors
+            print('Authenticated mobile viewer passed.')
+        finally:
+            protected.terminate()
+            protected.wait(timeout=10)
         browser.close()
     finally:
         server.terminate()

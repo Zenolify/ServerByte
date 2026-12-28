@@ -1,34 +1,72 @@
 """Local monitor. Slow probes and outbound messages run outside the database lock."""
 import copy
-import json
 import os
+import json
+from settings_env import setting
 import platform
 import queue
 import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import date
 
+import checks
+import drives
+import health_cache
 import host_metrics
 import integrations as io
+import notifications
+from local_files import checked_directory, regular_stat
 
 THEMES = ('winter', 'spring', 'summer', 'autumn', 'city')
 HATS = {'none': 0, 'scarf': 5, 'crown': 20, 'halo': 50}
 DEFAULTS = dict(name='Frost', theme='winter', hat='none', cpu=85, ram=90, disk=85, watts=0, tariff=0)
 DAY = 86400
+HOST_ALERTS = ('cpu', 'ram', 'disk')
+SMART_ALERT = ' drive failure predicted'
+SERVICE_ALERTS = (
+    ('failedJobs', ' failed jobs', 'immich', 'jobsPath'),
+    ('syncFailures', ' sync errors', 'nextcloud', 'syncStatusFile'),
+    ('certificateDays', ' certificate expires soon', 'caddy', None),
+)
+
+
+def open_monitor(database):
+    # Hold the writer lock across commits, including when a second port is used.
+    # Acquire it before reading any persisted incident or retry counter.
+    db = sqlite3.connect(database, timeout=0, check_same_thread=False)
+    try:
+        if db.execute('PRAGMA locking_mode=EXCLUSIVE').fetchone() != ('exclusive',):
+            raise sqlite3.OperationalError('Exclusive mode unavailable')
+        db.execute('BEGIN EXCLUSIVE')
+        db.commit()
+        db.execute('PRAGMA journal_mode=WAL')
+        return db
+    except sqlite3.Error:
+        db.close()
+        raise sqlite3.OperationalError('Cannot acquire monitor database. Check for another instance or storage errors.') from None
 
 
 class Station:
-    def __init__(self, pet, cfg):
+    def __init__(self, pet, cfg, docker_warmup=0):
+        self.docker_ready_at = time.monotonic() + docker_warmup if docker_warmup else None
         self.pet = pet
         self.cfg = cfg
         self.specs = cfg.get('services', {})
+        self.drive_sampler = drives.Drives(cfg.get('driveHealth', False))
+        self.drives = {}
         self.lock = threading.RLock()
         self.outbox = queue.Queue(maxsize=50)
-        self.db = sqlite3.connect(pet.data_dir / 'monitor.sqlite3', check_same_thread=False)
+        self.notifications = notifications.Dispatcher(cfg, self.specs)
+        database = checked_directory(pet.data_dir) / 'monitor.sqlite3'
+        for suffix in ('', '-wal', '-shm', '-journal'):
+            path = database.with_name(database.name + suffix)
+            if os.path.lexists(path):
+                regular_stat(path)
+        self.db = open_monitor(database)
         self.db.executescript("""
-            PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS samples(t INTEGER, cpu REAL, ram REAL, disk REAL, rx REAL, tx REAL, free INTEGER);
             CREATE TABLE IF NOT EXISTS checks(t INTEGER, name TEXT, ok INTEGER, ms INTEGER);
             CREATE TABLE IF NOT EXISTS events(t INTEGER, name TEXT, title TEXT, detail TEXT);
@@ -42,15 +80,28 @@ class Station:
         self.incidents = self.read('incidents', {})
         # Keep the retry budget across restarts, but always require fresh evidence.
         for incident in self.incidents.values():
-            incident.update(fails=0, good=0)
+            incident.update(fails=0, good=0, observedAt=None)
         self.daily = self.read('daily', None)
         self.services, self.peers, self.containers = {}, {}, {}
         self.busy = set()
-        self.alerts = []
+        self._interrupted = set()
+        self._recovery_busy = False
+        saved_alerts = self.read('alerts', [])
+        configured = {key.upper() for key in HOST_ALERTS}
+        if self.drive_sampler.sensors:
+            configured.update(letter + SMART_ALERT for letter in ('C:', 'D:'))
+        configured.update(name + suffix for name, spec in self.specs.items()
+                          for _, suffix, kind, option in SERVICE_ALERTS
+                          if spec.get('kind') == kind and (option is None or spec.get(option)))
+        self.alerts = [alert for alert in saved_alerts if alert in configured]
+        self.unconfirmed_alerts = self.alerts.copy()
+        if self.alerts != saved_alerts:
+            with self.db:
+                self.save('alerts')
         self.network = [None, None]
         self.docker = 'Checking'
         self.persist = True
-        self.model = os.getenv('FROSTBYTE_OLLAMA_MODEL', '')
+        self.model = setting('OLLAMA_MODEL', '')
         self.last_check = 0
         self._next_cleanup = 0
         self._history_cache = {}
@@ -60,6 +111,18 @@ class Station:
         self._network_previous = None
         self._watch_until = 0
 
+    @contextmanager
+    def _transaction(self):
+        # Block recovery before another thread can see a failed commit as fresh evidence.
+        with self.lock:
+            try:
+                with self.db:
+                    yield
+            except sqlite3.Error:
+                self.persist = False
+                self._interrupted.update(self.busy)
+                raise
+
     def read(self, key, default):
         row = self.db.execute('SELECT v FROM state WHERE k=?', (key,)).fetchone()
         return json.loads(row[0]) if row else default
@@ -68,7 +131,7 @@ class Station:
         self.db.execute('REPLACE INTO state VALUES (?,?)', (key, json.dumps(getattr(self, key))))
 
     def configure(self, changes):
-        with self.lock, self.db:
+        with self._transaction():
             if not changes.keys() <= DEFAULTS.keys():
                 raise ValueError('Unknown setting')
             opts = {**self.settings, **changes}
@@ -87,11 +150,31 @@ class Station:
     def event(self, name, title, detail='', alert=False):
         with self.lock:
             self.db.execute('INSERT INTO events VALUES (?,?,?,?)', (int(time.time()), name, title, detail))
-            if alert and os.getenv('FROSTBYTE_DISCORD') and not self.outbox.full():
-                self.outbox.put_nowait(f'Frostbyte · {name} · {title} {detail}')
+            if alert and setting('DISCORD') and not self.outbox.full():
+                self.outbox.put_nowait(f'ServerByte · {name} · {title} {detail}')
+            if alert:
+                self.notifications.enqueue(name, title)
 
     def observe(self, name, item, now):
         inc = self.incidents.setdefault(name, dict(fails=0, good=0, attempts=0, until=0, since=0))
+        previous = inc.get('observedAt')
+        gap = previous is not None and not 0 <= now - previous < 90
+        if gap:
+            inc.update(good=0, fails=0)
+        if name in self.busy and (gap or item['ok'] is not False or item.get('maintenance')):
+            # Even if three new failures arrive, an older inspection is invalid.
+            self._interrupted.add(name)
+        if item['ok'] is None or item.get('maintenance'):
+            # Pause observation, never reset the incident's action budget.
+            inc.update(good=0, fails=0, observedAt=None)
+            return
+        if not gap and previous is not None and not inc['good'] and now > previous:
+            inc['outageSeconds'] = inc.get('outageSeconds', 0) + now - previous
+        inc.setdefault('outageSeconds', 0)
+        inc['observedAt'] = now
+        if item['ok'] and (inc['fails'] or inc.get('outageSeconds')):
+            inc['lastOutageSeconds'] = inc.get('outageSeconds', 0)
+            inc['outageSeconds'] = 0
         inc['good'] = inc['good'] + 1 if item['ok'] else 0
         inc['fails'] = 0 if item['ok'] else inc['fails'] + 1
         if not inc['since'] and inc['fails'] >= 3:
@@ -102,79 +185,154 @@ class Station:
             if inc.get('acted'):
                 self.progress['rescues'] += 1
                 self.progress['xp'] += 5
-            self.event(name, 'Back online', f"Two checks passed · {now - inc['since']}s since alert", True)
+            self.event(name, 'Back online', f"Two checks passed · {inc.get('lastOutageSeconds', 0)}s observed outage", True)
             inc.update(since=0, attempts=0, acted=False, blocked=False)
 
     def eligible(self, name, now, manual):
         spec = self.specs.get(name, {})
         inc = self.incidents.get(name, {})
         return bool(spec.get('container') and spec.get('policy') in (('auto', 'approve') if manual else ('auto',))
+                    and not checks.scheduled(spec, now)
                     and self.persist and name in self.services and not self.services[name].get('maintenance')
                     and inc.get('since') and inc['fails'] >= 3 and inc['attempts'] < 2
-                    and now >= inc['until'] and now - self.last_check < 90
-                    and (manual or not inc.get('blocked')) and name not in self.busy)
+                    and now >= inc['until'] and 0 <= now - self.last_check < 90
+                    and (manual or not inc.get('blocked')) and not self.busy)
 
     def recover(self, name, manual=False):
         now = int(time.time())
-        with self.lock, self.db:
-            if not self.eligible(name, now, manual):
+        started = time.monotonic()
+        stop = getattr(self.pet, 'stop', None)
+        with self.lock:
+            if not self.eligible(name, now, manual) or (stop and stop.is_set()):
                 raise ValueError('Recovery unavailable. Check the policy, failures and cooldown.')
             target = self.specs[name]['container']
             inc = self.incidents[name]
-            inc.update(review=False, attempts=inc['attempts'] + 1, until=now + 300)
-            self.save('incidents')
+            prior_attempts, prior_until = inc['attempts'], inc['until']
+            inc.update(review=False, attempts=prior_attempts + 1, until=now + 300)
+            with self._transaction():
+                self.save('incidents')
             self.busy.add(name)
+
+        def interrupted():
+            spec = self.specs[name]
+            current = time.time()
+            return (name in self._interrupted or not self.persist or (stop and stop.is_set())
+                    or time.monotonic() - started >= 90 or not 0 <= current - self.last_check < 90
+                    or spec.get('container') != target or checks.scheduled(spec, current)
+                    or spec.get('policy') not in (('auto', 'approve') if manual else ('auto',))
+                    or not inc['since'] or inc['fails'] < 3
+                    or self.services.get(name, {}).get('ok') is not False
+                    or self.services[name].get('maintenance'))
+
+        def cancelled():
+            # Release only our own reservation, never a later incident.
+            if inc['since'] and inc['attempts'] == prior_attempts + 1:
+                inc.update(attempts=prior_attempts, until=prior_until)
+            self.event(name, 'Action cancelled', 'Check paused or unavailable.')
+            return 'Check paused. No action taken.'
+
         try:
-            status, logs = io.inspect(target)
-            with self.lock, self.db:
+            identity, logs = io.inspect(target)
+            status = identity.status
+            with self._transaction():
                 self.event(name, 'Container ' + status, logs)
+                if interrupted():
+                    return cancelled()
                 if status not in ('exited', 'created') and not (manual and status == 'running'):
                     inc.update(blocked=True, attempts=inc['attempts'] - 1, until=0)
                     self.event(name, 'Automatic action skipped', 'Review the container before intervening.', True)
                     return 'No change. Review the container state.'
-                if not inc['since'] or inc['fails'] < 3 or self.services[name].get('maintenance'):
-                    return 'Check status changed. No action taken.'
             fresh = io.check(self.specs[name])
-            if fresh['ok'] or fresh.get('maintenance'):
-                with self.lock, self.db:
-                    self.event(name, 'Action cancelled', 'Fresh probe passed or service is in maintenance.')
-                return 'Probe changed before action. No change.'
+            with self._transaction():
+                if fresh.get('maintenance') and name not in self._interrupted:
+                    inc.update(fails=0, good=0, observedAt=None)
+                if interrupted() or fresh.get('ok') is None:
+                    return cancelled()
+                if fresh['ok'] is not False:
+                    self.event(name, 'Action cancelled', 'Fresh evidence no longer supports recovery.')
+                    return 'Check status changed. No action taken.'
+            verified = io.inspect_identity(target)
+            with self._transaction():
+                if interrupted():
+                    return cancelled()
+                if verified != identity:
+                    self.event(name, 'Action cancelled', 'Container identity or state changed.')
+                    return 'Container changed. No action taken.'
             verb = 'restart' if status == 'running' else 'start'
-            io.docker(verb, target)
-            with self.lock, self.db:
+            io.docker(verb, identity.container_id)
+            with self._transaction():
+                if not inc['since'] or inc['attempts'] != prior_attempts + 1:
+                    self.event(name, 'Request completed', 'Original incident already closed.')
+                    return 'Original incident already closed.'
                 inc['acted'] = True
                 self.event(name, 'Requested ' + verb, 'Waiting for two successful checks.', True)
             return 'Waiting for two successful checks.'
+        except sqlite3.Error:
+            raise
         except Exception:
-            with self.lock, self.db:
+            with self._transaction():
                 self.event(name, 'Recovery failed', 'Check Docker access and the configured name.', True)
             return 'Docker request failed.'
         finally:
-            with self.lock, self.db:
+            with self._transaction():
                 self.busy.discard(name)
+                self._interrupted.discard(name)
                 self.save('incidents')
 
-    def sample(self, vitals, readings, now):
-        with self.lock, self.db:
+    def sample(self, vitals, readings, now, volumes=None):
+        health = None
+        with self._transaction():
             self.last_check = now
-            values = [vitals[k] for k in ('cpuPercent', 'memoryPercent', 'diskPercent')]
-            alerts = [k.upper() for k, v in zip(('cpu', 'ram', 'disk'), values)
-                      if v is not None and v >= self.settings[k]]
+            if volumes is not None:
+                self.drives = volumes
+            values = [vitals.get(k) for k in ('cpuPercent', 'memoryPercent', 'diskPercent')]
+            values = [value if type(value) in (int, float) and 0 <= value <= 100 else None for value in values]
+            evidence = {key.upper(): value >= self.settings[key] for key, value in zip(HOST_ALERTS, values)
+                        if value is not None}
+            for letter, drive in (volumes or {}).items():
+                predicted = (drive or {}).get('failurePredicted')
+                if type(predicted) is bool:
+                    evidence[letter + SMART_ALERT] = predicted
             for name, item in readings.items():
+                if checks.scheduled(self.specs[name], now):
+                    item = readings[name] = checks.paused()
                 self.observe(name, item, now)
+                if item['ok'] is None:
+                    continue
                 self.db.execute('INSERT INTO checks VALUES (?,?,?,?)', (now, name, item['ok'], item['ms']))
-                activity = item['activity']
-                prior = self.services.get(name, {}).get('activity', {})
+                activity = item.get('activity') or {}
+                prior = self.services.get(name, {}).get('activity') or {}
                 if 'assets' in activity:
                     activity['newAssets'] = max(0, activity['assets'] - prior.get('assets', activity['assets']))
-                for key, label in [('failedJobs', 'failed jobs'), ('syncFailures', 'sync errors')]:
-                    if activity.get(key):
-                        alerts.append(name + ' ' + label)
-                if activity.get('certificateDays', 99) <= 14:
-                    alerts.append(name + ' certificate expires soon')
-            for alert in set(alerts) ^ set(self.alerts):
-                self.event(alert, 'Needs attention' if alert in alerts else 'Cleared', alert=True)
-            self.services, self.alerts = readings, alerts
+                if item.get('maintenance'):
+                    continue
+                for key, suffix, _, _ in SERVICE_ALERTS:
+                    value = activity.get(key)
+                    if type(value) is not int or (key == 'failedJobs' and activity.get('jobsUnavailable')):
+                        continue
+                    if key == 'certificateDays':
+                        warning = value <= 14
+                    elif value >= 0:
+                        warning = value > 0
+                    else:
+                        continue
+                    # A certificate may still be expiring when the HTTP request fails.
+                    if warning or item['ok'] is True:
+                        evidence[name + suffix] = warning
+            active = dict.fromkeys(self.alerts)
+            for alert, warning in evidence.items():
+                if warning and alert not in active:
+                    active[alert] = None
+                    self.event(alert, 'Needs attention', alert=True)
+                elif not warning and alert in active:
+                    del active[alert]
+                    self.event(alert, 'Cleared', alert=True)
+            alerts = list(active)
+            if self.alerts != alerts or not self.persist:
+                self.alerts = alerts
+                self.save('alerts')
+            self.unconfirmed_alerts = [alert for alert in alerts if alert not in evidence]
+            self.services = readings
             p = self.progress
             elapsed = now - p['last']
             good = (not alerts and None not in values and all(v['ok'] for v in readings.values()))
@@ -183,6 +341,10 @@ class Station:
             if good:
                 p['xp'] += max(0, p['streak'] // 60 - old // 60)
             p['last'] = now
+            if vitals.get('hostFresh') is False:
+                self.network = [None, None]
+                self._network_previous = None
+                self._network_at = 0
             self.db.execute('INSERT INTO samples VALUES (?,?,?,?,?,?,?)', (now, *values, *self.network, vitals['diskFree']))
             self.save('progress')
             self.save('incidents')
@@ -193,6 +355,14 @@ class Station:
                 self._next_cleanup = now + 3600
             self._history_cache.clear()
             self.persist = True
+            if self.cfg.get('exportMcpHealth') is True:
+                try:
+                    health = health_cache.snapshot(now, vitals, self.drives, self.specs,
+                                                   self.services, self.incidents)
+                except (AttributeError, TypeError, ValueError):
+                    pass  # Keep monitoring while a previous cache expires.
+        if health is not None:
+            health_cache.write_health(self.pet.data_dir, health)
 
     def history(self, days):
         if days not in (1, 7, 30):
@@ -224,16 +394,18 @@ class Station:
             for name, spec in self.specs.items():
                 services[name] = dict(self.services.get(name, dict(ok=None, detail='Checking', activity={})),
                                       policy=spec.get('policy', 'observe'), busy=name in self.busy,
+                                      maintenanceWindow=spec.get('maintenance'),
                                       eligible=self.eligible(name, time.time(), True),
                                       incident=self.incidents.get(name, {}))
             data = dict(services=services, settings=self.settings, progress=self.progress,
-                        alerts=self.alerts, hats=HATS, system=platform.system(),
+                        alerts=self.alerts, unconfirmedAlerts=self.unconfirmed_alerts,
+                        hats=HATS, system=platform.system(),
                         lastCheck=self.last_check, persisted=self.persist)
             if view in ('all', 'pet'):
                 self._watch_until = time.monotonic() + 10
                 data['network'] = self.network
             if view in ('all', 'monitor'):
-                data.update(docker=self.docker, containers=self.containers, peers=self.peers)
+                data.update(drives=self.drives, docker=self.docker, containers=self.containers, peers=self.peers)
             if view in ('all', 'developer'):
                 rows = self.db.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 80').fetchall()
                 data.update(events=rows, daily=self.daily, model=bool(self.model))
@@ -243,7 +415,7 @@ class Station:
         with self.lock:
             start = int(time.time()) - DAY
             peaks = self.db.execute('SELECT max(cpu),max(ram),max(disk) FROM samples WHERE t>=?', (start,)).fetchone()
-            first = self.db.execute('SELECT free FROM samples WHERE t>=? ORDER BY t LIMIT 1', (start,)).fetchone()
+            first = self.db.execute('SELECT free FROM samples WHERE t>=? AND free IS NOT NULL ORDER BY t LIMIT 1', (start,)).fetchone()
             recent = self.db.execute('SELECT name,title FROM events WHERE t>=? ORDER BY rowid DESC LIMIT 5',
                                      (start,)).fetchall()
             checks = self._availability(start)
@@ -251,7 +423,7 @@ class Station:
         labels = ('CPU', 'RAM', 'disk')
         summary = 'Last 24h peaks · ' + ', '.join(k + ' ' + (f'{v:g}%' if v is not None else 'n/a')
                                                   for k, v in zip(labels, peaks))
-        if first:
+        if first and now['diskFree'] is not None:
             summary += f". Disk usage change {(first[0] - now['diskFree']) / 1e9:+.2f} GB."
         summary += ' ' + ' '.join(f"{k} passed {v['percent']}% of {v['count']} checks." for k, v in checks.items())
         summary += ' ' + ' · '.join(' '.join(row) for row in recent)
@@ -286,12 +458,19 @@ class Station:
             self._network_at, self._network_previous = now, totals
 
     def background(self):
+        if 'watchdog' in self.notifications.channels:
+            threading.Thread(target=self.notifications.watchdog,
+                             args=(self.pet.stop, self._watchdog_fresh, self._delivery_failed),
+                             daemon=True).start()
+        if self.notifications.channels.keys() & {'ntfy', 'email'}:
+            threading.Thread(target=self.notifications.run, args=(self.pet.stop, self._delivery_failed),
+                             daemon=True).start()
         while not self.pet.stop.is_set():
             try:
                 today = str(date.today())
                 if self.last_check and (not self.daily or self.daily[0] != today):
                     result = self.report('Write a concise daily health report.')
-                    with self.lock, self.db:
+                    with self._transaction():
                         self.daily = [today, result]
                         self.save('daily')
                         self.event('Daily report', today, result, self.cfg.get('sendDaily') is True)
@@ -300,11 +479,23 @@ class Station:
                 except queue.Empty:
                     continue
                 except Exception:
-                    with self.lock, self.db:
+                    with self._transaction():
                         self.event('Discord', 'Delivery failed')
             except sqlite3.Error:
-                self.persist = False
                 self.pet.stop.wait(10)
+
+    def _watchdog_fresh(self):
+        if not self.pet.host_fresh():
+            return False
+        with self.lock:
+            return self.persist and bool(self.last_check) and 0 <= time.time() - self.last_check < 90
+
+    def _delivery_failed(self, channel):
+        try:
+            with self._transaction():
+                self.event(channel, 'Delivery failed')
+        except sqlite3.Error:
+            pass
 
     def request_inventory(self):
         # One shared refresh for all Monitor tabs. Recovery always inspects its target directly.
@@ -323,7 +514,10 @@ class Station:
     def inventory(self):
         try:
             try:
-                rows, status = io.containers(), 'Connected'
+                if self.warming_up():
+                    rows, status = {}, 'Docker warming up'
+                else:
+                    rows, status = io.containers(), 'Connected'
             except Exception:
                 rows, status = {}, 'Unavailable'
             peers = {}
@@ -340,37 +534,92 @@ class Station:
                 self._inventory_busy = False
                 self._next_inventory = time.monotonic() + 60
 
+    def request_recovery(self):
+        # No idle thread and no queue of stale decisions. A later sample retries.
+        with self.lock:
+            if self._recovery_busy or self.busy or not self.persist:
+                return
+            now = time.time()
+            pending = [name for name in self.services
+                       if self.eligible(name, now, False) or self._needs_review(name, now)]
+            if not pending:
+                return
+            self._recovery_busy = True
+        try:
+            threading.Thread(target=self._recovery_pass, args=(pending,), daemon=True).start()
+        except RuntimeError:
+            with self.lock:
+                self._recovery_busy = False
+
+    def _recovery_pass(self, pending):
+        try:
+            for name in pending:
+                if self.pet.stop.is_set():
+                    return
+                with self.lock:
+                    auto = self.eligible(name, time.time(), False)
+                if auto:
+                    try:
+                        self.recover(name)
+                    except ValueError:
+                        continue  # Another request or a newer sample took precedence.
+                else:
+                    self.review(name)
+        except sqlite3.Error:
+            pass  # _transaction disabled actions until the next successful sample.
+        finally:
+            with self.lock:
+                self._recovery_busy = False
+
+    def _needs_review(self, name, now):
+        inc = self.incidents[name]
+        return (self.specs[name].get('container') and inc.get('review')
+                and inc['since'] and inc['fails'] >= 3 and not self.busy
+                and 0 <= now - self.last_check < 90 and self.persist
+                and not checks.scheduled(self.specs[name], now))
+
     def review(self, name):
         with self.lock:
             inc = self.incidents[name]
             target = self.specs[name].get('container')
-            if not target or not inc.get('review') or not inc['since']:
+            if not self._needs_review(name, time.time()):
                 return
             inc['review'] = False
         try:
-            status, detail = io.inspect(target)
+            identity, detail = io.inspect(target)
+            status = identity.status
         except Exception:
             status, detail = 'unavailable', 'Check Docker access and the configured name.'
-        with self.lock, self.db:
+        with self._transaction():
             self.event(name, 'Container ' + status, detail)
             self.save('incidents')
+
+    def warming_up(self):
+        return self.docker_ready_at is not None and time.monotonic() < self.docker_ready_at
+
+    def probe(self, spec):
+        if (spec.get('container') or spec.get('dockerDependent')) and self.warming_up():
+            if checks.scheduled(spec, time.time()):
+                return checks.paused()
+            return dict(ok=None, ms=None, maintenance=False, detail='Docker warming up', activity={})
+        try:
+            return io.check(spec)
+        except Exception:
+            # A broken adapter is not evidence that the monitored service is down.
+            return dict(ok=None, ms=None, maintenance=False, detail='Probe unavailable', activity={})
 
     def run(self):
         with ThreadPoolExecutor(max_workers=6) as pool:
             while not self.pet.stop.is_set():
-                readings = dict(zip(self.specs, pool.map(io.check, self.specs.values())))
                 try:
-                    self.sample(self.pet.current_vitals(), readings, int(time.time()))
-                    for name in readings:
-                        with self.lock:
-                            auto = self.eligible(name, time.time(), False)
-                        if not auto:
-                            self.review(name)
-                        if auto:
-                            try:
-                                self.recover(name)
-                            except ValueError:
-                                pass
+                    volumes = self.drive_sampler.read()
+                except Exception:
+                    # A missing Windows API or driver must never stop service monitoring.
+                    volumes = {}
+                readings = dict(zip(self.specs, pool.map(self.probe, self.specs.values())))
+                try:
+                    self.sample(self.pet.current_vitals(), readings, int(time.time()), volumes)
+                    self.request_recovery()
                 except sqlite3.Error:
-                    self.persist = False
+                    pass  # _transaction marks failed samples unavailable for recovery.
                 self.pet.stop.wait(15)
