@@ -4,7 +4,7 @@
 
 ServerByte is a private website that runs on your home server. Open it in a browser to see CPU and memory use, disk space, service health and outages.
 
-**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/frostbyte-snowman/archive/refs/heads/review/serverbyte-windows-setup.zip)** · [View the review branch](https://github.com/Zenolify/frostbyte-snowman/tree/review/serverbyte-windows-setup) · [Setup help](docs/setup.md)
+**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/review/serverbyte-windows-setup.zip)** · [View the review branch](https://github.com/Zenolify/ServerByte/tree/review/serverbyte-windows-setup) · [Setup help](docs/setup.md)
 
 > This preview includes the Windows wizard. The default branch still has the older FrostByte version. Download the whole ZIP above so the wizard has all its files.
 
