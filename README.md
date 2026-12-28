@@ -2,23 +2,25 @@
 
 # ServerByte
 
-See how hard your home server is working, which services are online and how long an outage lasted. ServerByte runs on the machine you monitor and shows its health in a browser, alongside a pixel-art companion that reacts to activity.
+ServerByte is a private website that runs on your home server. Open it in a browser to see CPU and memory use, disk space, service health and outages.
 
-The core dashboard runs on Windows and Linux with Python 3.10 or newer. It needs no subscription, cloud account or third-party Python packages. Docker is optional.
+**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/frostbyte-snowman/archive/refs/heads/review/serverbyte-windows-setup.zip)** · [View the review branch](https://github.com/Zenolify/frostbyte-snowman/tree/review/serverbyte-windows-setup) · [Setup help](docs/setup.md)
+
+> This preview includes the Windows wizard. The default branch still has the older FrostByte version. Download the whole ZIP above so the wizard has all its files.
 
 ## Five-minute Windows quickstart
 
-Allow about five minutes if Python is already installed. Use a trusted Windows account with write access to a private local folder. The setup wizard needs **Python 3.10+ with Tcl/Tk** and either the Python launcher or Python on PATH. It installs nothing and needs no administrator rights.
+Use the Windows PC you want to monitor. You need a browser and **[Python 3.10 or newer](https://www.python.org/downloads/windows/)** with Tcl/Tk. If Python is already installed, try the wizard first. You can skip Docker, Git, cloud accounts and extra Python packages.
 
-1. **Get the files.** On GitHub, select the branch containing [Setup-ServerByte.cmd](Setup-ServerByte.cmd), then **Code → Download ZIP**. Extract the entire ZIP to a permanent folder. During review, use `review/serverbyte-windows-setup`.
-2. **Double-click `Setup-ServerByte.cmd`.** Choose **Check this PC** for an optional, one-time check of Docker, the C: and D: drives and seven common local ports. An open port alone cannot identify an app.
-3. **Tick the services you recognize.** Leave everything unchecked for host monitoring alone. New checks only observe. Leave the sign-in option off for your first run.
-4. **Choose Review changes → Save settings.** Setup validates the configuration and saves `home.json`. It keeps existing checks, including any recovery permissions you previously enabled.
-5. **Choose Start dashboard.** When the console says it is listening, open **[http://127.0.0.1:8000](http://127.0.0.1:8000)** on the server. Keep the console open. Next time, use [Start-ServerByte.cmd](Start-ServerByte.cmd).
+1. **Extract the ZIP.** In File Explorer, right-click the downloaded ZIP and choose **Extract All**. Use a private folder you plan to keep. Open the extracted folder containing `server.py`.
+2. **Double-click `Setup-ServerByte.cmd`.** Windows may hide the `.cmd` extension. Choose **Setup-ServerByte** on your first run.
+3. **Choose what to monitor.** Leave all boxes unchecked for CPU, RAM and drives only. To add apps, choose **Check this PC** and tick services you recognize. An open port is only a hint. Leave the sign-in option off for now.
+4. **Click Review changes → Save settings → Start dashboard.** New checks only observe. If you already have a configuration, the wizard keeps your existing checks and recovery permissions.
+5. **Open [http://127.0.0.1:8000](http://127.0.0.1:8000)** on that PC when the console says it is listening. Choose **Monitor** to see your first readings.
 
-**Local access has full controls by default.** Use the default only on a trusted machine. Enable [authentication](docs/private-access.md#viewer-access) before allowing anyone else to connect.
+**Next time**, double-click `Start-ServerByte.cmd` and open the same address. You can close the browser while monitoring continues. Keep the console open, or [set up optional sign-in startup](docs/setup.md#optional-sign-in-startup).
 
-For automatic startup, rerun setup and select **Prepare a sign-in task for manual import**. Review `ServerByte-setup.xml` and follow the [Task Scheduler instructions](docs/setup.md#optional-sign-in-startup). Saving the file alone leaves startup disabled.
+**Using a phone or another computer?** [Set up private viewing](#access-your-server-information-remotely) first. The default local dashboard has full controls. Keep it on a trusted machine.
 
 ## What to look for
 
@@ -58,9 +60,16 @@ On Linux, save the example in the project folder and run `python3 server.py --re
 
 ## Access your server information remotely
 
-ServerByte listens on `127.0.0.1` only. The simplest option is to open it on the server through an existing trusted Remote Desktop session. For Cloudflare One, use an approved [private route with Access](docs/private-access.md#existing-cloudflare-one-or-vpn). WARP alone does not connect a remote device to the dashboard.
+The dashboard is already a website. You do not need separate hosting. The address `127.0.0.1` always points to the device you are using, so entering it on your phone will not reach the server.
 
-If you already have private SSH access, enable viewer authentication first. On your client, replace `username` and `server-address` and run the following command. Keep the session open and use the same dashboard address as on the server.
+**For a private website on your phone or laptop** with Cloudflare One and Caddy, follow the [private access guide](docs/private-access.md#existing-cloudflare-one-or-vpn).
+
+1. Enable [viewer authentication](docs/private-access.md#viewer-access) in ServerByte. Set a random viewer password in the server environment and leave the admin password unset for read-only access. Restart and verify the login prompt locally.
+2. Use an approved private HTTPS hostname on Caddy on the same server. Forward to `127.0.0.1:8000` with the exact configured private Host and the header rules in the guide. Keep the site off public interfaces.
+3. Restrict the private route through Cloudflare Access to your account and enrolled devices. This requires private DNS and routing. WARP alone is insufficient.
+4. On an authorized device, connect to your private network, open the HTTPS hostname and sign in as `viewer`. Check that **Monitor** works and that access fails from an unauthorized device.
+
+**For occasional access**, use an existing trusted Remote Desktop session and open the local dashboard on the server. If you already have private SSH access, enable viewer authentication first. On your client, replace `username` and `server-address` and run the following command. Keep the session open and use the same dashboard address as on the server.
 
 ```sh
 ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 username@server-address
@@ -79,6 +88,7 @@ SSH forwarding appears local to ServerByte. Leave the admin password unset for v
 
 | Symptom | First step |
 | --- | --- |
+| I cannot find Setup-ServerByte | Use the ZIP linked at the top, choose **Extract All** and open the inner folder containing `server.py`. |
 | Setup cannot find Python or Tk | Check your Python installation includes Tcl/Tk. See [setup help](docs/setup.md). |
 | Setup refuses to save | Check JSON syntax, required credentials and folder permissions. Reopen setup after editing the file. |
 | Dashboard will not open | Read the console message. Stop duplicate copies. If port 8000 is occupied, run `py -3 server.py --require-config --port 8100` and use port 8100 locally. |
