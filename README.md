@@ -1,18 +1,18 @@
-<img src="public/snowman.png" alt="ServerByte snowman mascot" width="96" align="right">
+<img src="public/serverbyte.png" alt="ServerByte snowman mascot" width="96" align="right">
 
 # ServerByte
 
 ServerByte is a private website that runs on your home server. Open it in a browser to see CPU and memory use, disk space, service health and outages.
 
-**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/review/serverbyte-windows-setup.zip)** · [View the review branch](https://github.com/Zenolify/ServerByte/tree/review/serverbyte-windows-setup) · [Setup help](docs/setup.md)
+**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/main.zip)** · [Setup help](docs/setup.md)
 
-> This preview includes the Windows wizard. The default branch still has the older FrostByte version. Download the whole ZIP above so the wizard has all its files.
+**First run** — use `Setup-ServerByte.cmd` to choose what to monitor. **Returning users** — use `Start-ServerByte.cmd` to open your saved configuration.
 
 ## Five-minute Windows quickstart
 
 Use the Windows PC you want to monitor. You need a browser and **[Python 3.10 or newer](https://www.python.org/downloads/windows/)** with Tcl/Tk. If Python is already installed, try the wizard first. You can skip Docker, Git, cloud accounts and extra Python packages.
 
-1. **Extract the ZIP.** In File Explorer, right-click the downloaded ZIP and choose **Extract All**. Use a private folder you plan to keep. Open the extracted folder containing `server.py`.
+1. **Extract the ZIP.** In File Explorer, right-click the downloaded ZIP and choose **Extract All**. Use a private folder you plan to keep. Open the extracted `ServerByte-main` folder containing `Setup-ServerByte.cmd`.
 2. **Double-click `Setup-ServerByte.cmd`.** Windows may hide the `.cmd` extension. Choose **Setup-ServerByte** on your first run.
 3. **Choose what to monitor.** Leave all boxes unchecked for CPU, RAM and drives only. To add apps, choose **Check this PC** and tick services you recognize. An open port is only a hint. Leave the sign-in option off for now.
 4. **Click Review changes → Save settings → Start dashboard.** New checks only observe. If you already have a configuration, the wizard keeps your existing checks and recovery permissions.
@@ -82,7 +82,7 @@ SSH forwarding appears local to ServerByte. Leave the admin password unset for v
 - **Observe** records incidents. **Approve** requires confirmation. **Auto** may start an explicitly bound, created or exited Docker container after three failures and a fresh check. A running container requires approval to restart.
 - Recovery permits two attempts per incident with a five-minute cooldown. Keep databases, storage and intentionally stopped services on observe. See [recovery limits](docs/monitoring.md#docker-recovery-and-resource-limits) before granting Docker access.
 - Keep `home.json`, backups and `.data/` outside `public/`. Protect them with account permissions. Use environment variables for credentials and review diagnostic exports before sharing.
-- Upgrading from FrostByte? Keep your existing data folder. The old launcher and `FROSTBYTE_*` settings still work. Matching `SERVERBYTE_*` values take precedence.
+- Upgrading from FrostByte? Keep your existing data folder. Update shortcuts that point to `Start-FrostByte.cmd` to use `Start-ServerByte.cmd`. Existing `FROSTBYTE_*` settings still work. Matching `SERVERBYTE_*` values take precedence.
 
 ## Troubleshooting
 

@@ -400,6 +400,6 @@ if __name__ == '__main__':
     import tkinter
     os.chdir(ROOT)
     app = tkinter.Tk()
-    app.iconphoto(True, tkinter.PhotoImage(file=str(ROOT / 'public' / 'snowman.png')))
+    app.iconphoto(True, tkinter.PhotoImage(file=str(ROOT / 'public' / 'serverbyte.png')))
     Wizard(app)
     app.mainloop()

@@ -202,7 +202,7 @@ class Handler(SimpleHTTPRequestHandler):
                 or (self.command == 'POST' and origins != [expected])
                 or (self.viewer and (self.command not in ('GET', 'HEAD')
                                      or path not in ('/', '/index.html', '/app.js', '/style.css',
-                                                     '/scene.js', '/snowman.png', '/favicon.ico',
+                                                     '/scene.js', '/serverbyte.png', '/favicon.ico',
                                                      '/api/state', '/api/history', '/api/summary')))):
             self.send_error(403)
             return False
