@@ -103,6 +103,7 @@ class AlertEvidenceTests(unittest.TestCase):
         bad = {'Photos': self.check(failedJobs=2), 'Files': self.check(syncFailures=1),
                'Site': self.check(certificateDays=0)}
         self.sample(bad, {'D:': {'failurePredicted': True}}, cpuPercent=90)
+        self.station.db.close()
         self.station = self.open_station(self.cfg)
         self.assertEqual(self.station.snapshot()['unconfirmedAlerts'], self.station.alerts)
         self.sample(cpuPercent=None)
@@ -111,8 +112,10 @@ class AlertEvidenceTests(unittest.TestCase):
                                                     'Site certificate expires soon'})
         cfg = dict(driveHealth=False, services={'Site': self.cfg['services']['Site'],
                                                 'Photos': {'kind': 'immich', 'port': 2283}})
+        self.station.db.close()
         self.station = self.open_station(cfg)
         self.assertEqual(set(self.station.alerts), {'CPU', 'Site certificate expires soon'})
+        self.station.db.close()
         self.station = self.open_station(self.cfg)
         self.sample(cpuPercent=None)
         self.assertEqual(set(self.station.alerts), {'CPU', 'Site certificate expires soon'})

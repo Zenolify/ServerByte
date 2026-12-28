@@ -13,23 +13,28 @@ import time
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import BoundedSemaphore, Lock, Thread, Timer
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import checks
 import protection
 import minecraft
+from local_files import absolute_local_path, open_regular, outside_public, read_bounded
 
 DEFAULT = {'services': {
     'Immich': {'kind': 'immich', 'port': 2283},
     'Jellyfin': {'kind': 'jellyfin', 'port': 8096}}}
 HTTP_CHECK_TIMEOUT = 3
 HTTP_CONTENT_LIMIT = 65536
+SYNC_STATUS_LIMIT = 65536
 CONTAINER_NAME = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,120}')
+CONTAINER_ID = re.compile(r'[a-f0-9]{64}')
 DOCKER_JSON = '{{json .}}'
-DOCKER_STATE = '{{.State.Status}}'
+DOCKER_IDENTITY = ('inspect', '--type', 'container', '--format',
+                   '[{{json .Id}},{{json .Name}},{{json .State.Status}}]')
+DOCKER_STATES = {'created', 'restarting', 'running', 'removing', 'paused', 'exited', 'dead'}
 DOCKER_INVENTORY = (('ps', '-a', '--format', DOCKER_JSON), ('stats', '--no-stream', '--format', DOCKER_JSON))
-DOCKER_CONTAINER_COMMANDS = (('inspect', '--type', 'container', '--format', DOCKER_STATE),
-                             ('logs', '--tail', '60'), ('start',), ('restart',))
+DOCKER_ID_COMMANDS = (('logs', '--tail', '60'), ('start',), ('restart',))
 DOCKER_OUTPUT_LIMIT = 256 * 1024
 DOCKER_CONCURRENCY = 2
 DOCKER_READ_TIMEOUT = 8
@@ -38,8 +43,16 @@ _docker_slots = BoundedSemaphore(DOCKER_CONCURRENCY)
 
 
 def config(require_file=False):
-    path = Path(setting('CONFIG', Path(__file__).with_name('home.json')))
-    cfg = json.loads(path.read_text(encoding='utf-8-sig')) if require_file or path.exists() else DEFAULT
+    path = outside_public(setting('CONFIG', Path(__file__).with_name('home.json')))
+    try:
+        stream, _ = open_regular(path)
+    except FileNotFoundError:
+        if require_file:
+            raise
+        cfg = DEFAULT
+    else:
+        with stream:
+            cfg = json.loads(stream.read().decode('utf-8-sig'))
     for option in ('driveHealth', 'exportMcpHealth'):
         if type(cfg.get(option, False)) is not bool:
             raise ValueError(f'{option} must be a boolean')
@@ -50,6 +63,8 @@ def config(require_file=False):
                 raise ValueError('Invalid label')
             if group == 'services':
                 checks.validate(spec)
+                if spec.get('kind') == 'nextcloud' and spec.get('syncStatusFile'):
+                    absolute_local_path(spec['syncStatusFile'])
                 if spec.get('kind') in ('heartbeat', 'kopia'):
                     continue
             port = spec if group == 'peers' else spec['port']
@@ -115,7 +130,7 @@ def activity(kind, port, spec):
                                      {'Authorization': 'Basic ' + token, 'OCS-APIRequest': 'true'}))
             values['storageBytes'] = int(obj['ocs']['data']['quota']['used'])
         if spec.get('syncStatusFile'):
-            data = json.loads(Path(spec['syncStatusFile']).read_text(encoding='utf-8-sig'))
+            data = json.loads(read_bounded(spec['syncStatusFile'], SYNC_STATUS_LIMIT).decode('utf-8-sig'))
             values.update(lastSync=int(data['updated']), syncFailures=_error_count(data['failures']))
     return values
 
@@ -254,10 +269,13 @@ def check(spec):
 
 
 def docker(*args):
-    if args not in DOCKER_INVENTORY and not (
-            args and args[:-1] in DOCKER_CONTAINER_COMMANDS and isinstance(args[-1], str)
-            and CONTAINER_NAME.fullmatch(args[-1])):
-        raise ValueError('Unsupported Docker request')
+    if args not in DOCKER_INVENTORY:
+        command = args[:-1]
+        target = args[-1] if args else None
+        if not isinstance(target, str) or not (
+                (command == DOCKER_IDENTITY and CONTAINER_NAME.fullmatch(target))
+                or (command in DOCKER_ID_COMMANDS and CONTAINER_ID.fullmatch(target))):
+            raise ValueError('Unsupported Docker request')
     if sys.platform == 'win32':
         endpoint = 'npipe:////./pipe/docker_engine'
     elif sys.platform == 'linux':
@@ -373,16 +391,37 @@ def containers():
     return rows
 
 
-def inspect(name):
-    # Never send raw logs, container environment variables or mount paths to the client.
-    state = docker('inspect', '--type', 'container', '--format', DOCKER_STATE, name).strip()
+class ContainerIdentity(NamedTuple):
+    container_id: str
+    name: str
+    status: str
+
+
+def inspect_identity(name):
+    raw = docker(*DOCKER_IDENTITY, name)
     try:
-        lines = docker('logs', '--tail', '60', name).splitlines()
+        identity = json.loads(raw)
+    except ValueError:
+        raise OSError('Docker identity unavailable') from None
+    if (not isinstance(identity, list) or len(identity) != 3
+            or not all(isinstance(field, str) for field in identity)):
+        raise OSError('Docker identity unavailable')
+    container_id, canonical_name, status = identity
+    if not CONTAINER_ID.fullmatch(container_id) or canonical_name != '/' + name or status not in DOCKER_STATES:
+        raise OSError('Docker identity unavailable')
+    return ContainerIdentity(container_id, canonical_name, status)
+
+
+def inspect(name):
+    # Keep the Docker identity and raw logs internal to recovery.
+    identity = inspect_identity(name)
+    try:
+        lines = docker('logs', '--tail', '60', identity.container_id).splitlines()
         errors = sum(bool(re.search('error|exception|fatal|failed', line, re.I)) for line in lines)
         detail = f'{errors} error-like lines in last {len(lines)}'
     except Exception:
         detail = 'Logs unavailable'
-    return state, detail
+    return identity, detail
 
 
 def notify(message):

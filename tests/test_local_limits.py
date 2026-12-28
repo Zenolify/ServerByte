@@ -30,13 +30,15 @@ class LocalLimits(unittest.TestCase):
                     'SERVERBYTE_ADMIN_PASSWORD': 'private', 'FROSTBYTE_DISCORD': 'private'}, clear=True):
                 popen.return_value = SimpleNamespace(stdout=BytesIO(b'ok'), stderr=BytesIO(),
                                                      poll=lambda: 0, wait=lambda timeout=None: 0)
-                self.assertEqual(docker('start', 'immich'), 'ok')
-                self.assertEqual(popen.call_args.args[0], ['docker', '--host', endpoint, 'start', 'immich'])
+                container_id = 'a' * 64
+                self.assertEqual(docker('start', container_id), 'ok')
+                self.assertEqual(popen.call_args.args[0], ['docker', '--host', endpoint, 'start', container_id])
                 self.assertEqual(popen.call_args.kwargs['env'], {})
 
     @patch('integrations.subprocess.Popen')
     def test_unapproved_docker_operations_rejected(self, popen):
-        for args in [('restart', '--help'), ('stop', 'a'), ('start', 'a', 'b'), ('logs', 'a'), ()]:
+        for args in [('restart', '--help'), ('stop', 'a'), ('start', 'a', 'b'), ('logs', 'a'),
+                     ('start', 'app'), ('restart', 'a' * 12), ('logs', '--tail', '60', 'app'), ()]:
             with self.assertRaises(ValueError):
                 docker(*args)
         popen.assert_not_called()

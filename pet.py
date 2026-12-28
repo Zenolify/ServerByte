@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.request import Request
 
 from diagnostics import ReportCache
-from local_files import checked_directory, read_bounded, replace_private
+from local_files import checked_directory, outside_public, read_bounded, replace_private
 from outbound import open_without_redirects as urlopen, read_json_response, validate_base_url
 from trigger_recovery import TriggerRecovery
 
@@ -232,7 +232,7 @@ def write_note(vitals):
 
 class Pet:
     def __init__(self, data_dir):
-        data_dir = checked_directory(data_dir, allow_missing=True)
+        data_dir = outside_public(data_dir, directory=True)
         data_dir.mkdir(parents=True, exist_ok=True)
         self.data_dir = checked_directory(data_dir)
         self.notes_path = data_dir / 'notes.json'

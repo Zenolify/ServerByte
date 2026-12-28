@@ -33,6 +33,22 @@ SERVICE_ALERTS = (
 )
 
 
+def open_monitor(database):
+    # Hold the writer lock across commits, including when a second port is used.
+    # Acquire it before reading any persisted incident or retry counter.
+    db = sqlite3.connect(database, timeout=0, check_same_thread=False)
+    try:
+        if db.execute('PRAGMA locking_mode=EXCLUSIVE').fetchone() != ('exclusive',):
+            raise sqlite3.OperationalError('Exclusive mode unavailable')
+        db.execute('BEGIN EXCLUSIVE')
+        db.commit()
+        db.execute('PRAGMA journal_mode=WAL')
+        return db
+    except sqlite3.Error:
+        db.close()
+        raise sqlite3.OperationalError('Cannot acquire monitor database. Check for another instance or storage errors.') from None
+
+
 class Station:
     def __init__(self, pet, cfg, docker_warmup=0):
         self.docker_ready_at = time.monotonic() + docker_warmup if docker_warmup else None
@@ -49,9 +65,8 @@ class Station:
             path = database.with_name(database.name + suffix)
             if os.path.lexists(path):
                 regular_stat(path)
-        self.db = sqlite3.connect(database, check_same_thread=False)
+        self.db = open_monitor(database)
         self.db.executescript("""
-            PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS samples(t INTEGER, cpu REAL, ram REAL, disk REAL, rx REAL, tx REAL, free INTEGER);
             CREATE TABLE IF NOT EXISTS checks(t INTEGER, name TEXT, ok INTEGER, ms INTEGER);
             CREATE TABLE IF NOT EXISTS events(t INTEGER, name TEXT, title TEXT, detail TEXT);
@@ -149,7 +164,7 @@ class Station:
         if name in self.busy and (gap or item['ok'] is not False or item.get('maintenance')):
             # Even if three new failures arrive, an older inspection is invalid.
             self._interrupted.add(name)
-        if item['ok'] is None:
+        if item['ok'] is None or item.get('maintenance'):
             # Pause observation, never reset the incident's action budget.
             inc.update(good=0, fails=0, observedAt=None)
             return
@@ -217,7 +232,8 @@ class Station:
             return 'Check paused. No action taken.'
 
         try:
-            status, logs = io.inspect(target)
+            identity, logs = io.inspect(target)
+            status = identity.status
             with self._transaction():
                 self.event(name, 'Container ' + status, logs)
                 if interrupted():
@@ -228,13 +244,22 @@ class Station:
                     return 'No change. Review the container state.'
             fresh = io.check(self.specs[name])
             with self._transaction():
+                if fresh.get('maintenance') and name not in self._interrupted:
+                    inc.update(fails=0, good=0, observedAt=None)
                 if interrupted() or fresh.get('ok') is None:
                     return cancelled()
-                if fresh['ok'] is not False or fresh.get('maintenance'):
+                if fresh['ok'] is not False:
                     self.event(name, 'Action cancelled', 'Fresh evidence no longer supports recovery.')
                     return 'Check status changed. No action taken.'
+            verified = io.inspect_identity(target)
+            with self._transaction():
+                if interrupted():
+                    return cancelled()
+                if verified != identity:
+                    self.event(name, 'Action cancelled', 'Container identity or state changed.')
+                    return 'Container changed. No action taken.'
             verb = 'restart' if status == 'running' else 'start'
-            io.docker(verb, target)
+            io.docker(verb, identity.container_id)
             with self._transaction():
                 if not inc['since'] or inc['attempts'] != prior_attempts + 1:
                     self.event(name, 'Request completed', 'Original incident already closed.')
@@ -561,7 +586,8 @@ class Station:
                 return
             inc['review'] = False
         try:
-            status, detail = io.inspect(target)
+            identity, detail = io.inspect(target)
+            status = identity.status
         except Exception:
             status, detail = 'unavailable', 'Check Docker access and the configured name.'
         with self._transaction():

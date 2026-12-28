@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import json
 import subprocess
 import sys
 from threading import Event, Lock
@@ -9,6 +10,7 @@ import integrations as io
 
 
 PYTHON_PROCESS = subprocess.Popen
+CONTAINER_ID = 'a' * 64
 
 
 @unittest.skipUnless(sys.platform in ('win32', 'linux'), 'No local Docker endpoint on this platform')
@@ -18,8 +20,8 @@ class DockerBudget(unittest.TestCase):
         with patch.object(io, 'DOCKER_OUTPUT_LIMIT', 6), patch.object(
                 io.subprocess, 'Popen', side_effect=lambda _, **opts: PYTHON_PROCESS(
                     [sys.executable, '-c', script], **opts)):
-            self.assertEqual(io.docker('logs', '--tail', '60', 'app'), 'a\nb\n')
-            self.assertEqual(io.docker('start', 'app'), 'a\n')
+            self.assertEqual(io.docker('logs', '--tail', '60', CONTAINER_ID), 'a\nb\n')
+            self.assertEqual(io.docker('start', CONTAINER_ID), 'a\n')
 
     def test_overflow_is_rejected_on_either_pipe_or_combined(self):
         for stdout, stderr in ((16385, 0), (0, 16385), (8192, 8193)):
@@ -33,12 +35,13 @@ class DockerBudget(unittest.TestCase):
 
     def test_log_overflow_is_optional_with_no_partial_summary(self):
         def launch(args, **opts):
-            script = ("print('exited')" if 'inspect' in args
+            script = (f"print({json.dumps([CONTAINER_ID, '/app', 'exited'])!r})" if 'inspect' in args
                       else "import os; os.write(2, b'private log line\\n'*2048)")
             return PYTHON_PROCESS([sys.executable, '-c', script], **opts)
 
         with patch.object(io, 'DOCKER_OUTPUT_LIMIT', 1024), patch.object(io.subprocess, 'Popen', side_effect=launch):
-            self.assertEqual(io.inspect('app'), ('exited', 'Logs unavailable'))
+            self.assertEqual(io.inspect('app'), (io.ContainerIdentity(CONTAINER_ID, '/app', 'exited'),
+                                                'Logs unavailable'))
 
     def test_timeout_reaps_child_and_allows_retry(self):
         children = []
@@ -61,7 +64,7 @@ class DockerBudget(unittest.TestCase):
         with patch.object(io.subprocess, 'Popen', side_effect=lambda _, **opts: PYTHON_PROCESS(
                 [sys.executable, '-c', script], **opts)):
             with self.assertRaisesRegex(OSError, '^Docker request failed$'):
-                io.docker('logs', '--tail', '60', 'app')
+                io.docker('logs', '--tail', '60', CONTAINER_ID)
 
     def test_inventory_and_recovery_can_overlap_but_third_call_is_rejected(self):
         both_started = Event()
@@ -77,11 +80,11 @@ class DockerBudget(unittest.TestCase):
             return child
 
         with patch.object(io.subprocess, 'Popen', side_effect=launch) as popen, ThreadPoolExecutor(2) as pool:
-            pending = [pool.submit(io.docker, *io.DOCKER_INVENTORY[0]), pool.submit(io.docker, 'start', 'app')]
+            pending = [pool.submit(io.docker, *io.DOCKER_INVENTORY[0]), pool.submit(io.docker, 'start', CONTAINER_ID)]
             try:
                 self.assertTrue(both_started.wait(timeout=5))
                 with self.assertRaisesRegex(OSError, '^Docker request budget busy$'):
-                    io.docker('logs', '--tail', '60', 'app')
+                    io.docker('logs', '--tail', '60', CONTAINER_ID)
                 self.assertEqual(popen.call_count, 2)
             finally:
                 for child in children:

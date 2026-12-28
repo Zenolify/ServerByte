@@ -36,3 +36,13 @@ The core requires only Python. The optional MCP dependency is pinned in pyprojec
 ## Windows verification
 
 On a disposable Windows checkout run `py -3 -m unittest discover -s tests -v`. Check the skipped tests. Use an empty test data directory and demo configuration to verify both launcher names separately, the ServerByte header, poke and simulated recovery. Confirm a missing SERVERBYTE_CONFIG stops startup. In an isolated scratch directory confirm a directory junction in the data path is rejected and its destination remains untouched. Inspect the generated ServerByte-startup.xml without importing it. Verify the intended Docker Desktop pipe separately with read-only inventory before enabling any recovery rules. Hosted CI cannot verify a specific server's permissions, disk layout, Docker Desktop setup or sign-in behavior.
+
+## Recovery controller and private files
+
+The dashboard takes an exclusive SQLite lock before loading saved counters. Close the dashboard before opening the database with another program. The MCP reader uses its separate cache. A second dashboard using the same database must exit even on a different port.
+
+A dashboard with any `approve` or `auto` service also claims a Windows global named mutex or a Linux advisory lock on `/tmp/ServerByte-Recovery-v1.lock`. No polling or network listener is involved. The OS releases the lock at process exit. On Linux leave the empty file in place and use the same service account. A different owner or unsafe lock file prevents startup. Separate Linux mount namespaces with private /tmp do not coordinate. Run only one controller per Docker engine, including across VMs and containers. Stop older versions before upgrading. Retry history belongs to the data folder, so keep that folder on restart.
+
+Keep configuration and data on local storage outside public/. The optional Nextcloud syncStatusFile is limited to 64 KiB. Use an ordinary local JSON file with no links or reparse points. A missing or invalid status file withholds extra metrics. Keep the checkout and data directory writable only by trusted accounts.
+
+On Windows run `py -3 -m unittest discover -s tests -p "test_controller.py" -v` and repeat for test_station.py and test_private_paths.py. The fixtures use temporary databases, child processes and mocked Docker responses. Confirm a second controller is denied, the lock releases on exit, maintenance breaks the failure streak, and changed identities cancel recovery. Test actual Docker Desktop behavior only with a separately approved disposable container. Recovery uses two identity checks and an ID-based command. Docker can still change state between the final check and the command.

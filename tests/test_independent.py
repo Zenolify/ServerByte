@@ -242,7 +242,8 @@ class StationMaintenanceTests(unittest.TestCase):
 
         with (
             patch.object(checks.time, 'time', return_value=self.start - 1) as clock,
-            patch.object(integrations, 'inspect', return_value=('exited', '0 errors')) as inspect,
+            patch.object(integrations, 'inspect', return_value=(
+                integrations.ContainerIdentity('a' * 64, '/test-service', 'exited'), '0 errors')) as inspect,
             patch.object(integrations, 'check', side_effect=finish_probe) as probe,
             patch.object(integrations, 'docker') as docker,
         ):
@@ -260,7 +261,7 @@ class StationMaintenanceTests(unittest.TestCase):
 
         def paused(_):
             self.sample(0)
-            return 'exited', 'summary'
+            return integrations.ContainerIdentity('a' * 64, '/test-service', 'exited'), 'summary'
 
         with (patch.object(checks.time, 'time', return_value=self.start - 1),
               patch.object(integrations, 'inspect', side_effect=paused),
@@ -276,6 +277,7 @@ class StationMaintenanceTests(unittest.TestCase):
         self.sample(65)
         self.sample(80)
         self.sample(280)
+        self.station.db.close()
         reopened = Station(self.station.pet, self.station.cfg)
         self.addCleanup(reopened.db.close)
         self.station = reopened

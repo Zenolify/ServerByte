@@ -151,6 +151,10 @@ An explicit local container binding is required before a service can be eligible
 
 Recovery requires a fresh probe, is limited to two attempts per incident, and has a five-minute cooldown. Two consecutive passing checks close an incident. Restarting ServerByte requires three fresh failures before attempting recovery again.
 
+Run a single dashboard per private data folder. Only one dashboard may have automatic or approved recovery enabled on the same Windows host or shared Linux lock directory. Stop the existing controller before changing ports or moving it. Keep the same data folder to preserve incident history and retry limits. The separate read-only MCP reader can run alongside the dashboard.
+
+Service-reported maintenance and TLS validation pauses break the failure streak. Three fresh failures are required afterwards. Docker recovery checks the configured name, full container ID and state again after the fresh probe, then targets the verified ID.
+
 A single background worker handles automatic recovery and incident inspections. Slow Docker requests leave the sampling loop free to continue. Manual and automatic actions share one recovery slot. See [Docker limits and Windows checks](docs/monitoring.md#docker-recovery-and-resource-limits).
 
 Do not enable recovery for databases, storage or intentionally stopped services. Restarting a service could interrupt users. Switch back to observe before planned maintenance. ServerByte does not offer arbitrary shell commands, host reboot or media cleanup.

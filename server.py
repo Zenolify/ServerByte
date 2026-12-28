@@ -9,21 +9,24 @@ import json
 import os
 from settings_env import setting
 import socket
+import sqlite3
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from time import monotonic
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit, urlunsplit, parse_qs
 
 import integrations
+from controller import recovery_controller
+from local_files import PUBLIC_DIRECTORY, checked_directory, open_regular
 from station import Station
 
 from pet import Pet
 
 
 ROOT = Path(__file__).resolve().parent
-PUBLIC = ROOT / 'public'
+PUBLIC = PUBLIC_DIRECTORY
 
 
 class FailedAuth:
@@ -307,8 +310,49 @@ class Handler(SimpleHTTPRequestHandler):
         else:
             self.send_json({'error': 'Unknown API route'}, 404)
 
-    def list_directory(self, path):
-        self.send_error(404)
+    def send_head(self):
+        target = Path(self.translate_path(self.path))
+        url = urlsplit(self.path)
+        try:
+            if not target.is_relative_to(PUBLIC):
+                raise OSError('Static path is outside the document root')
+            try:
+                checked_directory(target)
+            except OSError:
+                if url.path.endswith('/'):
+                    raise
+                stream, info = open_regular(target)
+            else:
+                if not url.path.endswith('/'):
+                    self.send_response(301)
+                    self.send_header('Location', urlunsplit(url._replace(path=url.path + '/')))
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return None
+                for index in ('index.html', 'index.htm'):
+                    try:
+                        candidate = target / index
+                        stream, info = open_regular(candidate)
+                        target = candidate
+                        break
+                    except OSError:
+                        continue
+                else:
+                    raise FileNotFoundError
+        except OSError:
+            self.send_error(404)
+            return None
+
+        try:
+            self.send_response(200)
+            self.send_header('Content-Type', self.guess_type(str(target)))
+            self.send_header('Content-Length', str(info.st_size))
+            self.send_header('Last-Modified', self.date_time_string(info.st_mtime))
+            self.end_headers()
+        except BaseException:
+            stream.close()
+            raise
+        return stream
 
 
 class DashboardServer(ThreadingHTTPServer):
@@ -363,6 +407,16 @@ def main():
     config_requested = args.require_config or setting('CONFIG') is not None
     cfg = integrations.config(require_file=config_requested)
     access = Access(cfg)
+    try:
+        with recovery_controller(cfg):
+            serve(args, cfg, access)
+    except BlockingIOError:
+        parser.error('Another recovery controller is active. Stop it before starting this instance.')
+    except sqlite3.Error:
+        parser.error('Cannot open the monitor database. Check for another instance or storage errors.')
+
+
+def serve(args, cfg, access):
     pet = Pet(Path(setting('DATA_DIR', ROOT / '.data')))
     pet.station = Station(pet, cfg, docker_warmup=args.docker_warmup)
     with DashboardServer((args.host, args.port), partial(Handler, pet=pet, access=access)) as server:

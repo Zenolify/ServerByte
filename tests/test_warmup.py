@@ -106,6 +106,7 @@ class DockerWarmupTests(unittest.TestCase):
         with original.db:
             original.save('incidents')
 
+        original.db.close()
         station = self.open_station(docker_warmup=45)
         with patch.object(io, 'check', return_value=self.failed) as check, \
                 patch.object(io, 'inspect') as inspect, patch.object(io, 'docker') as docker:

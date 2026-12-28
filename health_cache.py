@@ -5,7 +5,7 @@ from settings_env import setting
 from pathlib import Path
 import time
 
-from local_files import read_bounded, replace_private
+from local_files import outside_public, read_bounded, replace_private
 
 CACHE_NAME = 'mcp-health.json'
 MAX_AGE_SECONDS = 90
@@ -113,8 +113,8 @@ def snapshot(now, vitals, drives, specs, services, incidents):
 
 def write_health(data_dir, payload):
     """Replace the snapshot atomically. A cache error must not stop monitoring."""
-    target = data_dir / CACHE_NAME
     try:
+        target = outside_public(data_dir, directory=True) / CACHE_NAME
         data = json.dumps(_shape(payload), allow_nan=False, separators=(',', ':')).encode('utf-8')
         if len(data) > MAX_CACHE_BYTES:
             return
@@ -125,9 +125,9 @@ def write_health(data_dir, payload):
 
 def read_health():
     """Read only the fixed cache, withhold malformed or expired snapshots."""
-    root = Path(setting('DATA_DIR', Path(__file__).resolve().parent / '.data'))
-    path = root / CACHE_NAME
     try:
+        root = outside_public(setting('DATA_DIR', Path(__file__).resolve().parent / '.data'), directory=True)
+        path = root / CACHE_NAME
         data = read_bounded(path, MAX_CACHE_BYTES)
         raw = json.loads(data.decode('utf-8'))
         cleaned = _shape(raw)

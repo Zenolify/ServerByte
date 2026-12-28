@@ -10,6 +10,13 @@ from pet import Pet
 from station import Station
 
 
+CONTAINER_IDS = {'player': 'a' * 64, 'photos': 'b' * 64}
+
+
+def identity(target):
+    return io.ContainerIdentity(CONTAINER_IDS[target], '/' + target, 'exited')
+
+
 class RecoveryWorkerTests(unittest.TestCase):
     TIMEOUT = 5
 
@@ -57,11 +64,11 @@ class RecoveryWorkerTests(unittest.TestCase):
                 second_sample.set()
                 self.pet.stop.set()
 
-        def inspect(_target):
+        def inspect(target):
             inspect_threads.append(threading.get_ident())
             inspecting.set()
             release_inspect.wait(self.TIMEOUT * 2)
-            return 'exited', 'test inspect'
+            return identity(target), 'test inspect'
 
         with patch.object(self.station, 'probe', side_effect=lambda spec: self.reading(spec['port'] == 2283)), \
                 patch.object(self.station.drive_sampler, 'read', return_value={}), \
@@ -91,13 +98,14 @@ class RecoveryWorkerTests(unittest.TestCase):
         inspect_started = threading.Event()
         release_inspect = threading.Event()
 
-        def inspect(_target):
+        def inspect(target):
             inspect_started.set()
             release_inspect.wait(self.TIMEOUT * 2)
-            return 'exited', 'test inspect'
+            return identity(target), 'test inspect'
 
         with patch('station.threading.Thread', wraps=threading.Thread) as worker, \
                 patch.object(io, 'inspect', side_effect=inspect) as inspections, \
+                patch.object(io, 'inspect_identity', side_effect=identity), \
                 patch.object(io, 'check', return_value=self.reading(False)), \
                 patch.object(io, 'docker') as docker:
             self.station.request_recovery()
@@ -112,7 +120,8 @@ class RecoveryWorkerTests(unittest.TestCase):
                 release_inspect.set()
                 self.wait_for_worker()
             self.assertEqual(worker.call_count, 1)
-            self.assertCountEqual(docker.call_args_list, [call('start', 'player'), call('start', 'photos')])
+            self.assertCountEqual(docker.call_args_list, [call('start', container_id)
+                                                        for container_id in CONTAINER_IDS.values()])
 
     def test_new_healthy_sample_cancels_a_concurrent_failed_recheck(self):
         for _ in range(3):
@@ -125,7 +134,7 @@ class RecoveryWorkerTests(unittest.TestCase):
             release_check.wait(self.TIMEOUT * 2)
             return self.reading(False)
 
-        with patch.object(io, 'inspect', return_value=('exited', 'test inspect')), \
+        with patch.object(io, 'inspect', return_value=(identity('player'), 'test inspect')), \
                 patch.object(io, 'check', side_effect=check), \
                 patch.object(io, 'docker') as docker:
             self.station.request_recovery()
@@ -145,18 +154,19 @@ class RecoveryWorkerTests(unittest.TestCase):
     def test_failed_docker_actions_keep_cooldown_and_two_attempt_cap(self):
         for _ in range(3):
             self.sample()
-        with patch.object(io, 'inspect', return_value=('exited', 'test inspect')), \
+        with patch.object(io, 'inspect', return_value=(identity('player'), 'test inspect')), \
+                patch.object(io, 'inspect_identity', side_effect=identity), \
                 patch.object(io, 'check', return_value=self.reading(False)), \
                 patch.object(io, 'docker', side_effect=OSError) as docker:
             self.station.request_recovery()
             self.wait_for_worker()
-            docker.assert_called_once_with('start', 'player')
+            docker.assert_called_once_with('start', CONTAINER_IDS['player'])
             first_cooldown = self.station.incidents['TV']['until']
             self.assertGreater(first_cooldown, time.time())
             self.sample()
             self.station.request_recovery()
             self.wait_for_worker()
-            docker.assert_called_once_with('start', 'player')
+            docker.assert_called_once_with('start', CONTAINER_IDS['player'])
             self.assertEqual(self.station.incidents['TV']['until'], first_cooldown)
             self.station.incidents['TV']['until'] = 0
             self.station.request_recovery()
