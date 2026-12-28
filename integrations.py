@@ -53,6 +53,13 @@ def config(require_file=False):
     else:
         with stream:
             cfg = json.loads(stream.read().decode('utf-8-sig'))
+    return validate_config(cfg)
+
+
+def validate_config(cfg):
+    if not isinstance(cfg, dict) or any(not isinstance(cfg.get(group, {}), dict)
+                                        for group in ('services', 'peers')):
+        raise ValueError('Expected a configuration object with service and peer mappings')
     for option in ('driveHealth', 'exportMcpHealth'):
         if type(cfg.get(option, False)) is not bool:
             raise ValueError(f'{option} must be a boolean')

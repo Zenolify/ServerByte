@@ -9,3 +9,7 @@ home.json
 *.sqlite3*
 /FrostByte-startup.xml
 /ServerByte-startup.xml
+/ServerByte-setup.xml
+/.serverbyte-setup.sha256
+.serverbyte-*.bak
+.serverbyte-*.tmp

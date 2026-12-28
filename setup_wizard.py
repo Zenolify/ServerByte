@@ -1,0 +1,405 @@
+"""Local, interactive ServerByte setup. Importing this module never probes or writes."""
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from uuid import uuid4
+
+import integrations
+import notifications
+from local_files import checked_directory, outside_public, read_bounded, regular_stat
+from server import Access
+from settings_env import setting
+from setup_detection import PRESETS, detect
+import windows_startup
+
+ROOT = Path(__file__).resolve().parent
+LIMIT = 1024 * 1024
+TASK = 'ServerByte-setup.xml'
+RECEIPT = '.serverbyte-setup.sha256'
+
+
+def _unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError('Duplicate JSON keys')
+    return obj
+
+
+def _read(path):
+    try:
+        return read_bounded(path, LIMIT)
+    except FileNotFoundError:
+        return None
+
+
+def _publish(path, data, prior=None):
+    """Stage beside the destination. Keep original bytes before replacing a configuration."""
+    if len(data) > LIMIT:
+        raise ValueError('File too large')
+    checked_directory(path.parent)
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.serverbyte-', suffix='.tmp',
+                                     delete=False) as stream:
+        tmp = Path(stream.name)
+        identity = os.fstat(stream.fileno())
+        try:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        except OSError:
+            stream.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        if not os.path.samestat(identity, regular_stat(tmp)) or _read(path) != prior:
+            raise ValueError('Files changed during setup')
+        if prior is None:
+            # Atomic exclusive creation, including a second wizard saving concurrently.
+            if os.name == 'nt':
+                tmp.rename(path)
+            else:
+                os.link(tmp, path)
+                tmp.unlink()
+            return
+        backup = path.with_name('.serverbyte-' + uuid4().hex + '.bak')
+        if os.name == 'nt':
+            # Preserve Windows file permissions and keep the replaced file.
+            import ctypes
+            from ctypes import wintypes
+            replace = ctypes.WinDLL('kernel32', use_last_error=True).ReplaceFileW
+            replace.argtypes = [wintypes.LPCWSTR] * 3 + [wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+            replace.restype = wintypes.BOOL
+            if not replace(str(path), str(tmp), str(backup), 0, None, None):
+                raise ctypes.WinError(ctypes.get_last_error())
+        else:
+            _publish(backup, prior)
+            if _read(path) != prior:
+                raise ValueError('Configuration changed')
+            tmp.replace(path)
+    finally:
+        if os.path.lexists(tmp) and os.path.samestat(identity, regular_stat(tmp)):
+            tmp.unlink()
+
+
+def remove_setup(root):
+    """Remove only an unchanged wizard export. Never alter Task Scheduler or data."""
+    root = checked_directory(root)
+    xml, receipt = root / TASK, root / RECEIPT
+    if not os.path.lexists(xml) or not os.path.lexists(receipt):
+        return False
+    original_xml, original_receipt = regular_stat(xml), regular_stat(receipt)
+    data = _read(xml)
+    if data is None or _read(receipt) != hashlib.sha256(data).hexdigest().encode('ascii'):
+        return False
+    if not os.path.samestat(original_xml, regular_stat(xml)) or _read(xml) != data:
+        return False
+    if not os.path.samestat(original_receipt, regular_stat(receipt)):
+        return False
+    xml.unlink()
+    receipt.unlink()
+    return True
+
+
+class Plan:
+    def __init__(self, root):
+        self.root = checked_directory(root)
+        self.path = outside_public(setting('CONFIG', self.root / 'home.json'))
+        self.data = outside_public(setting('DATA_DIR', self.root / '.data'), directory=True)
+        public = (self.root / 'public').resolve()
+        if any(path.resolve().is_relative_to(public) for path in (self.path, self.data)):
+            raise ValueError('Private files belong outside public')
+        if (self.path.suffix.lower() != '.json' or self.path == self.data
+                or self.path.is_relative_to(self.data) and self.path.name.lower() in ('notes.json', 'mcp-health.json')):
+            raise ValueError('Choose a private JSON file')
+        self.original = _read(self.path)
+        if self.original is None and setting('CONFIG') is not None:
+            raise ValueError('Explicit configuration missing')
+        try:
+            self.base = (json.loads(self.original.decode('utf-8-sig'), object_pairs_hook=_unique)
+                         if self.original is not None else {'services': {}})
+            self.preview([])
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
+            raise ValueError('Review the configuration and required environment settings') from None
+
+    def preview(self, labels):
+        cfg = copy.deepcopy(self.base)
+        if not isinstance(cfg, dict):
+            raise ValueError('Invalid configuration')
+        services = cfg.get('services', {})
+        if not isinstance(services, dict):
+            raise ValueError('Invalid services')
+        for label in labels:
+            if label not in PRESETS:
+                raise ValueError('Unknown service')
+            spec = PRESETS[label]
+            if any(existing.casefold() == label.casefold() for existing in services):
+                continue
+            cfg.setdefault('services', {})[label] = dict(spec, policy='observe')
+        integrations.validate_config(cfg)
+        Access(cfg)
+        notifications.validate(cfg)
+        json.dumps(cfg, allow_nan=False)
+        return cfg
+
+    def _check_current(self):
+        if outside_public(setting('CONFIG', self.root / 'home.json')) != self.path or _read(self.path) != self.original:
+            raise ValueError('Configuration changed. Reopen setup.')
+        if outside_public(setting('DATA_DIR', self.root / '.data'), directory=True) != self.data:
+            raise ValueError('Data location changed')
+
+    def save(self, labels):
+        cfg = self.preview(labels)
+        self._check_current()
+        if self.original is not None and cfg == self.base:
+            return
+        raw = (json.dumps(cfg, indent=2, allow_nan=False) + '\n').encode()
+        _publish(self.path, raw, self.original)
+        self.original, self.base = raw, cfg
+        self._check_current()
+
+    def _ready(self):
+        self._check_current()
+        if self.original is None:
+            raise ValueError('Save first')
+        self.preview([])
+        regular_stat(self.root / 'server.py')
+
+    def startup(self):
+        self._ready()
+        if setting('CONFIG') is not None or setting('DATA_DIR') is not None:
+            raise ValueError('Review custom paths with the standalone startup guide')
+        executable = Path(sys.executable).with_name('pythonw.exe')
+        if not executable.is_file() or not all(os.getenv(key) for key in ('USERDOMAIN', 'USERNAME')):
+            raise ValueError('Windows account and pythonw.exe required')
+        account = os.environ['USERDOMAIN'] + '\\' + os.environ['USERNAME']
+        data = windows_startup.definition(self.root, executable, account)
+        xml, receipt = self.root / TASK, self.root / RECEIPT
+        if os.path.lexists(xml) or os.path.lexists(receipt):
+            raise FileExistsError('Setup export exists')
+        digest = hashlib.sha256(data).hexdigest().encode('ascii')
+        _publish(receipt, digest)
+        identity = regular_stat(receipt)
+        try:
+            _publish(xml, data)
+        except (ValueError, OSError):
+            if os.path.samestat(identity, regular_stat(receipt)) and _read(receipt) == digest:
+                receipt.unlink()
+            raise
+
+    def uninstall(self):
+        return remove_setup(self.root)
+
+    def launch(self):
+        self._ready()
+        return subprocess.Popen([sys.executable, str(self.root / 'server.py'), '--require-config'],
+                                cwd=self.root, creationflags=getattr(subprocess, 'CREATE_NEW_CONSOLE', 0))
+
+
+class Wizard:
+    """Two-step Windows UI. Hardware checks run only on request."""
+
+    def __init__(self, window, root=ROOT):
+        import tkinter as tk
+        from tkinter import ttk, messagebox
+        self.window, self.root = window, root
+        self.tk, self.ttk, self.dialog = tk, ttk, messagebox
+        window.title('ServerByte setup')
+        window.resizable(False, False)
+        self.body = ttk.Frame(window, padding=(22, 14))
+        self.body.pack(fill='both', expand=True)
+        self.body.columnconfigure(0, weight=1)
+        self.start = tk.BooleanVar(window, False)
+        self.choices = {}
+        self.results = None
+        self.scanning = False
+        self.show_choices()
+
+    def page(self, title, caption):
+        for widget in self.body.winfo_children():
+            widget.destroy()
+        ttk = self.ttk
+        ttk.Label(self.body, text='SERVERBYTE    /    WINDOWS', foreground='#176884',
+                  font=('Segoe UI', 9, 'bold')).grid(sticky='w')
+        ttk.Label(self.body, text=title, font=('Segoe UI', 17, 'bold')).grid(sticky='w', pady=(3, 4))
+        self.note(caption)
+
+    def note(self, text):
+        self.ttk.Label(self.body, text=text, wraplength=self.window.winfo_fpixels('360p'),
+                       justify='left').grid(sticky='w', pady=(0, 9))
+
+    def actions(self, buttons):
+        bar = self.ttk.Frame(self.body)
+        bar.grid(sticky='ew', pady=(10, 2))
+        for label, command in buttons:
+            self.ttk.Button(bar, text=label, command=command).pack(side='left', padx=(0, 8))
+
+    def show_choices(self):
+        if not hasattr(self, 'plan'):
+            try:
+                self.plan = Plan(self.root)
+            except (OSError, ValueError):
+                self.page('Check your settings', 'Cannot safely load setup. Check the private JSON file, data folder, '
+                          'access passwords and notification settings. No changes made.')
+                self.actions([('Retry', self.show_choices), ('Uninstall…', self.remove), ('Close', self.window.destroy)])
+                return
+        self.page('1   Choose what to monitor', 'Host and drive monitoring is automatic. Select only services you '
+                  'recognize. Existing settings and checks stay in place.')
+        ttk = self.ttk
+        self.scan_button = ttk.Button(self.body, text='Check this PC', command=self.scan)
+        self.scan_button.grid(sticky='w')
+        self.status = ttk.Label(self.body, justify='left')
+        self.status.grid(sticky='w', pady=(5, 7))
+        table = ttk.Frame(self.body)
+        table.grid(sticky='ew')
+        self.hints = {}
+        existing = {label.casefold() for label in self.plan.base.get('services', {})}
+        for i, (name, spec) in enumerate(PRESETS.items()):
+            keep = name.casefold() in existing
+            if name not in self.choices:
+                self.choices[name] = self.tk.BooleanVar(self.window, keep)
+            option = ttk.Checkbutton(table, text=name, variable=self.choices[name])
+            option.grid(row=i, column=0, sticky='w', padx=(0, 25))
+            if keep:
+                option.state(['disabled'])
+                ttk.Label(table, text='Existing settings kept').grid(row=i, column=1, columnspan=2, sticky='w')
+            else:
+                ttk.Label(table, text=str(spec['port'])).grid(row=i, column=1, sticky='w', padx=(0, 26))
+                hint = ttk.Label(table)
+                hint.grid(row=i, column=2, sticky='w')
+                self.hints[name] = hint
+        self.refresh()
+        self.note('An open port is a hint. Confirm the app before selecting it. Minecraft, HTTPS and Syncthing '
+                  'presets only check TCP reachability.')
+        startup = ttk.Checkbutton(self.body, text='Prepare a sign-in task for manual import', variable=self.start)
+        startup.grid(sticky='w')
+        if setting('CONFIG') is not None or setting('DATA_DIR') is not None:
+            startup.state(['disabled'])
+            self.note('For custom paths, use the Windows startup guide.')
+        self.actions([('Review changes', self.review), ('Uninstall…', self.remove), ('Cancel', self.window.destroy)])
+
+    def refresh(self):
+        if self.results is None:
+            text = f'Python {sys.version.split()[0]}  ·  Optional check of Docker, C:, D: and seven local ports'
+        else:
+            result = self.results
+            text = result['python'] + '  ·  ' + result['docker'] + '\n' + '\n'.join(
+                f'{key}   {value}' for key, value in result['drives'].items())
+            for label, hint in self.hints.items():
+                hint.configure(text='Port open' if result['services'][label] else 'No response')
+        self.status.configure(text=text)
+
+    def scan(self):
+        import queue
+        import threading
+        if self.scanning:
+            return
+        self.scanning = True
+        self.scan_button.state(['disabled'])
+        self.status.configure(text='Checking this PC…')
+        ready = queue.SimpleQueue()
+
+        def worker():
+            try:
+                ready.put(detect())
+            except Exception:
+                ready.put(None)
+
+        def finish():
+            try:
+                self.results = ready.get_nowait()
+            except queue.Empty:
+                self.window.after(80, finish)
+                return
+            self.scanning = False
+            self.scan_button.state(['!disabled'])
+            self.refresh()
+            if self.results is None:
+                self.status.configure(text='Check unavailable. You can still select services manually.')
+
+        threading.Thread(target=worker, daemon=True).start()
+        finish()
+
+    def review(self):
+        if self.scanning:
+            return
+        self.selected = [key for key, value in self.choices.items() if value.get()]
+        try:
+            cfg = self.plan.preview(self.selected)
+        except (ValueError, OSError):
+            self.dialog.showerror('Review failed', 'Check your configuration and environment, then reopen setup.')
+            return
+        existing = self.plan.base.get('services', {})
+        added = [k for k in cfg.get('services', {}) if k not in existing]
+        self.page('2   Review changes', 'New checks are observe-only. Saving does not launch the dashboard.')
+        self.note('Add   ·   ' + (', '.join(added) or 'No new services'))
+        self.note(f'Keep   ·   {len(existing)} existing checks and all saved settings')
+        if any(s.get('policy') in ('approve', 'auto') for s in existing.values()):
+            self.note('Recovery is configured. Launching keeps existing permissions, including any automatic actions.')
+        self.note('Destination   ·   ' + ('Custom JSON from your environment' if setting('CONFIG') is not None else 'home.json'))
+        if self.plan.original is not None and added:
+            self.note('A private .bak copy will be saved beside the original file.')
+        self.note('Dashboard   ·   127.0.0.1:8000   ·   ' + ('Password required' if cfg.get('privateAccess')
+                  else 'Local access has full controls. Use only on a trusted PC.'))
+        if self.start.get():
+            self.note('Create ServerByte-setup.xml. Startup stays off until you import it into Task Scheduler.')
+        self.actions([('Save settings', self.save), ('Back', self.show_choices), ('Cancel', self.window.destroy)])
+
+    def save(self):
+        try:
+            self.plan.save(self.selected)
+        except (ValueError, OSError):
+            self.dialog.showerror('Cannot save', 'Check file permissions and available space. If the configuration '
+                                  'changed, reopen setup. No dashboard was launched.')
+            return
+        self.page('Settings saved', 'Start the dashboard here or use Start-ServerByte.cmd later. '
+                  'Stop any previous copy first. Existing integrations will use the current environment.')
+        if self.start.get():
+            try:
+                self.plan.startup()
+            except (OSError, ValueError):
+                self.note('Startup export failed. Check for an existing export, pythonw.exe and your Windows account. '
+                          'No task was registered.')
+            else:
+                self.note('To enable sign-in startup, review ServerByte-setup.xml and use Task Scheduler → Import Task. '
+                          'See docs/windows-startup.md before importing.')
+        self.note('After the console says it is listening, open this address in your browser.')
+        address = self.ttk.Entry(self.body, width=36)
+        address.insert(0, 'http://127.0.0.1:8000')
+        address.configure(state='readonly')
+        address.grid(sticky='w')
+        self.actions([('Start dashboard', self.launch), ('Finish', self.window.destroy)])
+
+    def launch(self):
+        try:
+            self.plan.launch()
+        except (ValueError, OSError):
+            self.dialog.showerror('Cannot start', 'Check Python, server.py and the saved configuration. Reopen setup.')
+            return
+        self.window.destroy()
+
+    def remove(self):
+        if self.dialog.askyesno('Uninstall ServerByte', 'Remove the unchanged wizard sign-in export if present? '
+                               'Your configuration, history, backups and services will stay. '
+                               'Imported tasks must be removed separately.'):
+            try:
+                removed = remove_setup(self.root)
+            except (ValueError, OSError):
+                removed = False
+            self.dialog.showinfo('Finish uninstall', ('Export removed.' if removed else 'No verified export removed.') +
+                                 '\n\nStop ServerByte. Disable and delete only its imported task, if any. '
+                                 'Keep home.json, .data and backups. You may archive the portable folder. '
+                                 'See docs/setup.md for details.')
+            self.window.destroy()
+
+
+if __name__ == '__main__':
+    import tkinter
+    os.chdir(ROOT)
+    app = tkinter.Tk()
+    app.iconphoto(True, tkinter.PhotoImage(file=str(ROOT / 'public' / 'snowman.png')))
+    Wizard(app)
+    app.mainloop()

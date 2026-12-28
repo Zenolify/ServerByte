@@ -1,0 +1,53 @@
+# Windows setup and removal
+
+The wizard is a portable Python program. Run it as the Windows account that will own the monitor. Use a durable local folder writable only by trusted accounts. Avoid mapped drives, junctions, synced public folders and temporary ZIP previews.
+
+## Before saving
+
+1. Run `Setup-ServerByte.cmd` from the extracted folder. The launcher checks for Python 3.10+ and Tk. If the launcher is unavailable but Python works, run `python setup_wizard.py` from the same folder. If Tk is missing, use the manual JSON setup in the [README](../README.md#configure-your-checks).
+2. **Check this PC** is optional. It looks for a local Docker CLI on PATH, checks named pipe availability and reads fixed-volume capacity for C: and D:. It never runs Docker. A pipe can be busy or unavailable even when Docker Desktop is installed.
+3. It attempts a single TCP connection to each default port on 127.0.0.1, with a 250 ms timeout per port. It sends no application data or API credentials. No LAN addresses are checked. If connecting could wake a sleeping server, skip this step.
+4. Choose only the checks you want. Immich (2283), Jellyfin (8096), Nextcloud (8080) and Tinsel FM (3000) use application health checks once the dashboard starts. Minecraft (25565), HTTPS (443) and Syncthing (8384) use TCP reachability. No check is selected automatically based on an open port.
+5. Review the additions and local access warning. Existing labels are matched without regard to case and kept unchanged. A service configured under a different name may already cover the same port. Leave that preset unchecked. A blank selection on a new installation enables host monitoring alone.
+6. Save, then start the dashboard explicitly. A second dashboard cannot use the same database. Stop a running copy before restarting it with new settings. An existing configuration may enable recovery, alerts or other integrations when the dashboard starts.
+
+## Configuration and rollback
+
+Setup uses the same validators as the dashboard for services, authentication and notification settings. It rejects malformed JSON, duplicate keys, linked files, files over 1 MiB and unsafe private paths. It also checks the original contents again before writing. Keep editors and other setup windows closed while saving. Use a trusted local filesystem. Concurrent external file changes are not transactionally locked.
+
+The default destination is `home.json`. If `SERVERBYTE_CONFIG` is set, setup expects that existing JSON file. Check the environment before using a custom path. `SERVERBYTE_DATA_DIR` selects the private data folder, normally `.data`. Prefer absolute paths. Matching legacy `FROSTBYTE_*` variables are fallbacks. Never put secrets in a tracked file or share your environment.
+
+An update stages the new JSON beside the original and preserves the old bytes in a uniquely named `.serverbyte-*.bak` file. Windows uses ReplaceFileW to retain file permissions. Whitespace can change on updates. Saving with no additions leaves existing bytes untouched. To undo an edit, stop the dashboard, close setup, keep a copy of the current JSON and restore the desired backup to the active configuration filename. Reopen setup to validate. Keep backups private.
+
+## Optional sign-in startup
+
+Select **Prepare a sign-in task for manual import** before review. Saving creates `ServerByte-setup.xml` and a private checksum receipt, `.serverbyte-setup.sha256`. No task is registered. Both files must be absent before export. If export is interrupted, inspect and move any leftover files to a private archive before retrying.
+
+Open Task Scheduler and select **Import Task** only after checking the user, absolute paths and arguments. Choose **ServerByte** as the task name. Leave highest privileges unchecked. Keep one task only. Allow 30 seconds after sign-in. The task requests a 180-second Docker warmup for inventory and checks marked with a container or `"dockerDependent": true`. TCP and service presets are not automatically marked as Docker-dependent.
+
+Use the [standalone startup guide](windows-startup.md) for custom config or data paths, pre-login startup and account environment checks. The standalone generator uses a different filename. Do not import both definitions. The task account must receive the intended credentials and settings independently of the setup console.
+
+## Advanced settings
+
+| Option | Use |
+| --- | --- |
+| `IMMICH_API_KEY` | Add storage and asset totals. Set `jobsPath` only for a compatible jobs endpoint. |
+| `JELLYFIN_API_KEY` | Add playback and transcoding counts. |
+| `NEXTCLOUD_AUTH` | Supply a username and app password separated by a colon for quota readings. Optional `syncStatusFile` accepts a private local JSON export up to 64 KiB, for example `{"updated":1797000000,"failures":0}`. |
+| `SERVERBYTE_OLLAMA_MODEL` | Use an existing Ollama model on loopback port 11434 for reports and questions. |
+| `SERVERBYTE_LLM_BASE_URL`, `SERVERBYTE_LLM_MODEL`, `SERVERBYTE_LLM_API_KEY` | Optional model diary. Enabling it sends aggregate readings to the configured endpoint. Review [usage limits](hardening.md#optional-integrations) first. |
+| `peers` | Add trusted local forwarded summary ports, for example `{"peers":{"Studio":8101}}`. A peer that requires authentication appears unavailable. |
+
+History and settings live in the data folder. Sample, check and event history is pruned after 30 days. The weekly power estimate uses the average watts and tariff you enter. Virtual interfaces can cause network totals to count traffic twice.
+
+## Stop or uninstall
+
+1. Close setup and stop the console with Ctrl+C. If you imported a task, verify its action points to this copy of server.py. Disable, end and delete only that task in Task Scheduler.
+2. Run `Setup-ServerByte.cmd`, select **Uninstall…** and confirm. It removes only the wizard XML that still matches its receipt and the receipt itself. It leaves edited exports, standalone startup XML, programs, services, history and configuration alone. It cannot unregister an imported task.
+3. Archive the portable folder. Preserve `home.json`, `.data`, backups and any custom locations before deleting any program files yourself. Removing ServerByte requires no changes to Docker, Python, media libraries, firewall rules or Cloudflare.
+
+## Windows verification
+
+Use a disposable copy of the review branch, an empty private folder and a test account without production credentials. From the project folder run `py -3 -m unittest discover -s tests -p "test_setup*.py" -v`. The Tk test uses a hidden window and simulated detection and launch. Tests never register tasks.
+
+For a manual trial, verify scaling, keyboard navigation and the missing-Python message. Try host-only setup first. Confirm Cancel leaves no config, Save creates only the requested checks and an edit made during review prevents saving. Test removal on the generated XML and on an edited copy. Verify the original configuration, unrelated files and history remain intact. Confirm the console stays on loopback. Live services, mapped disk counters, startup registration and reboot behavior need separate permission and verification.
