@@ -168,7 +168,7 @@ class Plan:
         self.preview([])
         regular_stat(self.root / 'server.py')
 
-    def startup(self):
+    def startup(self, *, desktop=False):
         self._ready()
         if setting('CONFIG') is not None or setting('DATA_DIR') is not None:
             raise ValueError('Review custom paths with the standalone startup guide')
@@ -176,7 +176,9 @@ class Plan:
         if not executable.is_file() or not all(os.getenv(key) for key in ('USERDOMAIN', 'USERNAME')):
             raise ValueError('Windows account and pythonw.exe required')
         account = os.environ['USERDOMAIN'] + '\\' + os.environ['USERNAME']
-        data = windows_startup.definition(self.root, executable, account)
+        if desktop:
+            regular_stat(self.root / 'desktop.py')
+        data = windows_startup.definition(self.root, executable, account, desktop=desktop)
         xml, receipt = self.root / TASK, self.root / RECEIPT
         if os.path.lexists(xml) or os.path.lexists(receipt):
             raise FileExistsError('Setup export exists')
@@ -192,6 +194,15 @@ class Plan:
 
     def uninstall(self):
         return remove_setup(self.root)
+
+    def launch_desktop(self):
+        self._ready()
+        executable = Path(sys.executable).with_name('pythonw.exe')
+        script = self.root / 'desktop.py'
+        regular_stat(script)
+        if not executable.is_file():
+            raise FileNotFoundError('Missing pythonw.exe')
+        return subprocess.Popen([str(executable), str(script), '--require-config'], cwd=self.root)
 
     def launch(self):
         self._ready()
@@ -274,7 +285,7 @@ class Wizard:
         self.refresh()
         self.note('An open port is a hint. Confirm the app before selecting it. Minecraft, HTTPS and Syncthing '
                   'presets only check TCP reachability.')
-        startup = ttk.Checkbutton(self.body, text='Prepare a sign-in task for manual import', variable=self.start)
+        startup = ttk.Checkbutton(self.body, text='Prepare a tray app sign-in task for manual import', variable=self.start)
         startup.grid(sticky='w')
         if setting('CONFIG') is not None or setting('DATA_DIR') is not None:
             startup.state(['disabled'])
@@ -359,19 +370,28 @@ class Wizard:
                   'Stop any previous copy first. Existing integrations will use the current environment.')
         if self.start.get():
             try:
-                self.plan.startup()
+                self.plan.startup(desktop=True)
             except (OSError, ValueError):
                 self.note('Startup export failed. Check for an existing export, pythonw.exe and your Windows account. '
                           'No task was registered.')
             else:
                 self.note('To enable sign-in startup, review ServerByte-setup.xml and use Task Scheduler → Import Task. '
                           'See docs/windows-startup.md before importing.')
-        self.note('After the console says it is listening, open this address in your browser.')
+        self.note('Choose Open desktop app to run without a terminal. Close or minimise to keep monitoring.')
         address = self.ttk.Entry(self.body, width=36)
         address.insert(0, 'http://127.0.0.1:8000')
         address.configure(state='readonly')
         address.grid(sticky='w')
-        self.actions([('Start dashboard', self.launch), ('Finish', self.window.destroy)])
+        self.actions([('Open desktop app', self.launch_desktop), ('Console', self.launch),
+                      ('Finish', self.window.destroy)])
+
+    def launch_desktop(self):
+        try:
+            self.plan.launch_desktop()
+        except (ValueError, OSError):
+            self.dialog.showerror('Cannot open desktop app', 'Check pythonw.exe, desktop.py and your saved settings.')
+            return
+        self.window.destroy()
 
     def launch(self):
         try:

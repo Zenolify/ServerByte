@@ -4,7 +4,7 @@
 
 ServerByte is a private website that runs on your home server. Open it in a browser to see CPU and memory use, disk space, service health and outages.
 
-**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/main.zip)** · [Setup help](docs/setup.md)
+**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/review/serverbyte-tray.zip)** · [Setup help](docs/setup.md)
 
 **First run** — use `Setup-ServerByte.cmd` to choose what to monitor. **Returning users** — use `Start-ServerByte.cmd` to open your saved configuration.
 
@@ -12,19 +12,21 @@ ServerByte is a private website that runs on your home server. Open it in a brow
 
 Use the Windows PC you want to monitor. You need a browser and **[Python 3.10 or newer](https://www.python.org/downloads/windows/)** with Tcl/Tk. If Python is already installed, try the wizard first. You can skip Docker, Git, cloud accounts and extra Python packages.
 
-1. **Extract the ZIP.** In File Explorer, right-click the downloaded ZIP and choose **Extract All**. Use a private folder you plan to keep. Open the extracted `ServerByte-main` folder containing `Setup-ServerByte.cmd`.
+1. **Extract the ZIP.** In File Explorer, right-click the downloaded ZIP and choose **Extract All**. Use a private folder you plan to keep. Open the extracted `ServerByte-review-serverbyte-tray` folder containing `Setup-ServerByte.cmd`.
 2. **Double-click `Setup-ServerByte.cmd`.** Windows may hide the `.cmd` extension. Choose **Setup-ServerByte** on your first run.
 3. **Choose what to monitor.** Leave all boxes unchecked for CPU, RAM and drives only. To add apps, choose **Check this PC** and tick services you recognize. An open port is only a hint. Leave the sign-in option off for now.
-4. **Click Review changes → Save settings → Start dashboard.** New checks only observe. If you already have a configuration, the wizard keeps your existing checks and recovery permissions.
-5. **Open [http://127.0.0.1:8000](http://127.0.0.1:8000)** on that PC when the console says it is listening. Choose **Monitor** to see your first readings.
+4. **Click Review changes → Save settings → Open desktop app.** New checks only observe. If you already have a configuration, the wizard keeps your existing checks and recovery permissions.
+5. In the **ServerByte** window, choose **Open monitor** for charts or **Settings** for alert thresholds, electricity estimates and companion preferences. The browser dashboard is at [127.0.0.1:8000](http://127.0.0.1:8000).
 
 ### Run without an open terminal
 
-After saving settings, choose **Finish** and double-click **[Desktop-ServerByte.cmd](Desktop-ServerByte.cmd)**. If you already started the console, press Ctrl+C there first. Use only one monitor at a time, including [scheduled startup](docs/setup.md#optional-sign-in-startup). The desktop launcher needs Python with Tcl/Tk and `pythonw.exe`.
+Double-click **[Start-ServerByte.cmd](Start-ServerByte.cmd)** next time. The launcher closes automatically. If Windows associates `.pyw` files with Python, double-click **ServerByte.pyw** for a completely windowed launch. Both use the saved configuration and require Python 3.10+, Tcl/Tk and `pythonw.exe`.
 
-- **Open monitor** opens the charts. **Settings** opens alert thresholds, electricity estimates and companion preferences in your browser. Viewer accounts cannot edit settings.
-- **Minimise to tray** or close the window to keep monitoring. Click the ServerByte snowman near the clock (check hidden icons) to restore it. Choose **Exit ServerByte** to stop it.
-- If the tray is unavailable, minimise to the taskbar. The existing `Start-ServerByte.cmd` console launcher and scheduled task remain independent alternatives. Desktop mode lasts until you exit or sign out.
+- **Minimise or close** the app to keep monitoring in the notification area. Look under the hidden icons arrow beside the clock. Click the snowman to restore the window.
+- **Right-click** the snowman for the dashboard, monitor, settings or **Exit ServerByte**. Confirm Exit to stop monitoring. If the tray is unavailable, minimise to the taskbar.
+- **Start at sign-in** with the optional [tray task](docs/setup.md#optional-sign-in-startup). No startup change is made automatically. Signing out ends the desktop session.
+
+**Upgrading from the console?** Stop the old monitor with Ctrl+C first and keep your existing `home.json`, `.data` and account environment. Use one instance only. An existing scheduled background task does not acquire a tray icon automatically. For troubleshooting use `Console-ServerByte.cmd`.
 
 **Want a username and password?** Enable [browser sign-in](docs/private-access.md#browser-sign-in) for viewer access, optional local admin controls and 30-minute sessions.
 
@@ -107,6 +109,6 @@ SSH forwarding appears local to ServerByte. Leave the admin password unset for v
 
 ## Stop or uninstall
 
-Press **Ctrl+C** in the dashboard console. If you imported a task, disable it, end its running instance and delete only that ServerByte task. Open setup and choose **Uninstall…** to remove its unchanged startup export. Archive the portable folder with your configuration, backups and `.data/` intact. [Full removal and rollback instructions](docs/setup.md#stop-or-uninstall) cover custom paths.
+Choose **Exit ServerByte**, or press **Ctrl+C** in console mode. If you imported a task, disable it, end its running instance and delete only that ServerByte task. Open setup and choose **Uninstall…** to remove its unchanged startup export. Archive the portable folder with your configuration, backups and `.data/` intact. [Full removal and rollback instructions](docs/setup.md#stop-or-uninstall) cover custom paths.
 
 The wizard uses local detection hints. Actual drive mapping, Docker permissions, login startup and private routing still need verification on your machine. See [Windows checks](docs/setup.md#windows-verification), [security and limits](docs/hardening.md) and the [developer guide](AGENTS.md).

@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parent
 SCHEMA = 'http://schemas.microsoft.com/windows/2004/02/mit/task'
 
 
-def definition(root, executable, user, boot=False, warmup=180):
+def definition(root, executable, user, boot=False, warmup=180, *, desktop=False):
+    if desktop and boot:
+        raise ValueError('Tray startup requires an interactive sign-in')
     if type(warmup) is not int or not 0 <= warmup <= 1800:
         raise ValueError('Warmup must be 0 to 1800 seconds')
     if not root.is_absolute() or not executable.is_absolute() or not user:
@@ -39,8 +41,11 @@ def definition(root, executable, user, boot=False, warmup=180):
     add(restart, 'Count').text = '3'
     action = add(add(task, 'Actions', Context='Owner'), 'Exec')
     add(action, 'Command').text = str(executable)
-    add(action, 'Arguments').text = subprocess.list2cmdline(
-        [str(root / 'server.py'), '--require-config', '--docker-warmup', str(warmup)])
+    script = root / ('desktop.py' if desktop else 'server.py')
+    args = [str(script), '--require-config', '--docker-warmup', str(warmup)]
+    if desktop:
+        args.append('--tray')
+    add(action, 'Arguments').text = subprocess.list2cmdline(args)
     add(action, 'WorkingDirectory').text = str(root)
     ET.indent(task)
     return ET.tostring(task, encoding='utf-16', xml_declaration=True)

@@ -1,5 +1,6 @@
 """Interactive Windows dashboard. Only controls the server started here."""
 from pathlib import Path
+import argparse
 import os
 import queue
 import threading
@@ -24,9 +25,9 @@ def readings(pet):
     return percent('cpuPercent'), percent('memoryPercent'), percent('diskPercent'), checks
 
 
-def monitor(events):
+def monitor(events, warmup=0):
     try:
-        server.main([], ready=lambda http, pet: events.put((http, pet)))
+        server.main(['--require-config', '--docker-warmup', str(warmup)], ready=lambda http, pet: events.put((http, pet)))
     except (SystemExit, Exception):
         # Never show tracebacks, environment values or configuration details.
         events.put('failed')
@@ -35,13 +36,15 @@ def monitor(events):
 
 
 class Dashboard:
-    def __init__(self, root):
+    def __init__(self, root, *, start_hidden=False, warmup=0):
         self.root = root
+        self.start_hidden = start_hidden
         root.title('ServerByte  •  Dashboard')
         root.configure(bg=BG, padx=24, pady=20)
         root.resizable(False, False)
         self.http = self.pet = None
         self.stopping = False
+        self.failed = False
         self.events = queue.SimpleQueue()
         self.image = tk.PhotoImage(file=str(IMAGE))
         root.iconphoto(True, self.image)
@@ -93,13 +96,13 @@ class Dashboard:
         self.hide_button.pack(side='left')
         self.exit_button = button(footer, 'Exit ServerByte', self.exit)
         self.exit_button.pack(side='right')
-        self.hint = label(row(), 'Click the tray icon to restore. Closing this window keeps monitoring active.')
+        self.hint = label(row(), 'Click the tray icon to restore. Right-click for shortcuts. Closing keeps monitoring active.')
         self.hint.pack(anchor='w')
         if not self.tray:
             self.fallback()
         root.protocol('WM_DELETE_WINDOW', self.hide)
         root.bind('<Unmap>', self.minimised)
-        threading.Thread(target=monitor, args=(self.events,), daemon=True).start()
+        threading.Thread(target=monitor, args=(self.events, warmup), daemon=True).start()
         self.tick()
         self.update_values()
 
@@ -141,6 +144,7 @@ class Dashboard:
     def exit(self):
         if self.stopping or not self.http:
             return
+        self.show()
         if messagebox.askyesno('Exit ServerByte?', 'Stop this monitor and its dashboard?'):
             self.stopping = True
             self.status.configure(text='Stopping…')
@@ -155,7 +159,13 @@ class Dashboard:
     def tick(self):
         if self.tray:
             action, self.tray.action = self.tray.action, None
-            if action == 'show':
+            if action == 'menu':
+                action = self.tray.menu()
+            if action in ('monitor', 'settings'):
+                self.open(action)
+            elif action == 'exit':
+                self.exit()
+            elif action == 'show':
                 self.show()
             elif action == 'recreate' and not self.tray.available():
                 self.lost_tray()
@@ -167,28 +177,43 @@ class Dashboard:
             if isinstance(event, str):
                 self.http = None
                 if not self.stopping:
+                    self.failed = True
                     self.show()
                     messagebox.showerror('ServerByte unavailable',
                         'Check whether ServerByte is already running on port 8000 or as a scheduled task. '
                         'If it is, leave it running or stop it before switching to desktop mode. '
-                        'Otherwise check your configuration with Setup-ServerByte.cmd.')
+                        'Run Setup-ServerByte.cmd to create or check home.json.')
                 self.root.destroy()
                 return
             self.http, self.pet = event
             self.status.configure(text='Running   •   ' + URL)
+            if self.start_hidden:
+                if self.tray:
+                    self.hide()
+                else:
+                    self.show()
             for link in self.links:
                 link.configure(state='normal')
         self.root.after(250, self.tick)
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--tray', action='store_true')
+    parser.add_argument('--require-config', action='store_true', help='Always enforced in desktop mode')
+    parser.add_argument('--docker-warmup', type=int, default=0)
+    options = parser.parse_args()
     root = tk.Tk()
-    dashboard = Dashboard(root)
+    if options.tray:
+        root.withdraw()
+    dashboard = Dashboard(root, start_hidden=options.tray, warmup=options.docker_warmup)
     try:
         root.mainloop()
     finally:
         if dashboard.tray:
             dashboard.tray.close()
+    if dashboard.failed:
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':
