@@ -60,3 +60,23 @@ Use an isolated checkout and temporary data directory. Leave live configuration,
 2. For a manual smoke test, set `SERVERBYTE_DATA_DIR` to an empty temporary folder and `SERVERBYTE_CONFIG` to a test JSON file containing `{"services": {}, "privateAccess": true}`. Provide a throwaway viewer password. Run `py -3.12 server.py --port 0`. Verify the printed loopback URL prompts, wrong credentials fail, and the viewer can read charts but cannot change settings or open Developer. Stop the process before changing credentials.
 3. On a separately approved test network, verify denied and allowed identities, TLS, pinned Host, rejected spoofed headers and blocked admin credentials from the private route. Test an isolated inbox, restricted topic and independent receiver with synthetic data. Stop the test process and check for a missed-pulse alert and recovery after restart.
 4. Measure CPU and working set after warmup with Task Manager, first idle and then with realistic checks. A Linux checkout or hosted Windows runner cannot verify the OptiPlex, private routing, actual delivery or receiver availability.
+
+## Browser sign-in
+
+To replace the browser's Basic prompt with a sign-in page, add these fields to the top level of your existing private configuration. Preserve the rest of the file.
+
+```json
+{
+  "privateAccess": true,
+  "browserLogin": true
+}
+```
+
+1. Before restarting, supply the existing `SERVERBYTE_VIEW_PASSWORD` in the monitor account's environment. Use 32–128 random URL-safe characters as above. For local settings access also supply a different `SERVERBYTE_ADMIN_PASSWORD`. Keep both out of JSON, shell history and task arguments.
+2. Restart and open the dashboard on the server. Use **viewer** for monitoring or **admin** for local changes. Check that a fresh private window requires sign-in. Choose **Sign out** to invalidate this session. Other tabs can retain already displayed data until refreshed.
+3. Sessions expire 30 minutes after sign-in even while monitoring. A restart clears all sessions. The oldest is evicted at 32 active sessions. Twelve failed attempts trigger a cooldown for the remainder of a 30-second window. Local and private access have separate failure counters.
+4. Browser mode disables Basic authentication on this dashboard, including for scripts. To restore the Basic prompt, remove only `browserLogin` and restart with private access still enabled.
+
+**Trust boundary.** Cookies are shared across ports on the same hostname. Use local HTTP only on a trusted single-user machine with trusted local services. Avoid local SSH forwarding to a shared client. For private remote viewing use a dedicated, verified private HTTPS hostname with no other applications on that host. Add the matching `privateHost` only after arranging private DNS and access controls as above. Preserve Cookie and Set-Cookie privately, never log them, and keep the same Host, Origin and forwarding restrictions. The private cookie is Secure and host-only. The private hostname permits viewer login and logout but no monitoring changes. ServerByte cannot verify TLS beyond its loopback connection.
+
+If routing is unknown, leave `privateHost` absent. No DNS, Cloudflare, TLS or firewall changes are made by these settings. Test denied access from an unenrolled device before relying on any remote route. For a second factor, enforce MFA in your identity provider's private Access policy if available. ServerByte does not implement native MFA.

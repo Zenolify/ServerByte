@@ -17,6 +17,7 @@ from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit, urlunsplit, parse_qs
 
+import browser_sessions
 import integrations
 from controller import recovery_controller
 from local_files import PUBLIC_DIRECTORY, checked_directory, open_regular
@@ -61,6 +62,10 @@ class Access:
     """Authenticate every request when private viewing is enabled, including assets."""
     def __init__(self, cfg):
         enabled = cfg.get('privateAccess', False)
+        login = cfg.get('browserLogin', False)
+        if type(login) is not bool or (login and not enabled):
+            raise ValueError('browserLogin requires privateAccess and a boolean flag')
+        self.sessions = browser_sessions.Sessions() if login else None
         self.host = cfg.get('privateHost')
         self.viewer = self.admin = None
         self.local_failures = FailedAuth()
@@ -157,6 +162,51 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         super().end_headers()
 
+    def json_object(self):
+        lengths = self.headers.get_all('Content-Length', [])
+        if len(lengths) != 1 or self.headers.get('Transfer-Encoding') is not None:
+            raise ValueError('Send a small JSON object with a content length')
+        length = int(lengths[0])
+        if not 0 < length <= 4096 or self.headers.get_content_type() != 'application/json':
+            raise ValueError('Send a small JSON object')
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise ValueError('Incomplete request body')
+        body = json.loads(raw)
+        if not isinstance(body, dict):
+            raise ValueError('Expected an object')
+        return body
+
+    def login_response(self, status, *, token=None, retry=0):
+        self.send_response(status)
+        if token is not None:
+            self.send_header('Set-Cookie', browser_sessions.cookie(self.private, token))
+        if retry:
+            self.send_header('Retry-After', str(retry))
+        if status == 303:
+            self.send_header('Location', '/login.html')
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+        return False
+
+    def login(self, host, previous):
+        try:
+            body = self.json_object()
+            name, password = body['username'], body['password']
+            if not isinstance(name, str) or not isinstance(password, str) or ':' in name:
+                raise ValueError
+            encoded = base64.b64encode((name + ':' + password).encode()).decode()
+        except (KeyError, ValueError, RecursionError):
+            return self.login_response(400)
+        failures = self.access.private_failures if self.private else self.access.local_failures
+        role, retry = failures.check(self.access, 'Basic ' + encoded)
+        if retry:
+            return self.login_response(429, retry=retry)
+        if not role or (self.private and role != 'viewer'):
+            return self.login_response(401)
+        token = self.access.sessions.issue(host, role, previous)
+        return self.login_response(204, token=token)
+
     def parse_request(self):
         if not super().parse_request():
             return False
@@ -179,7 +229,28 @@ class Handler(SimpleHTTPRequestHandler):
                        for h in self.headers)):
             self.send_error(403)
             return False
-        if self.access.viewer is None:
+        sessions = self.access.sessions
+        self.private = private
+        if sessions:
+            if self.command in ('GET', 'HEAD') and self.path in ('/login.html', '/login.js'):
+                return True
+            token = browser_sessions.read_token(self.headers.get_all('Cookie', []), private)
+            if self.command == 'POST':
+                if origins != [expected]:
+                    self.send_error(403)
+                    return False
+                if self.path == '/api/login':
+                    return self.login(host, token)
+                if self.path == '/api/logout':
+                    sessions.lookup(host, token, revoke=True)
+                    return self.login_response(204, token='')
+            role = sessions.lookup(host, token)
+            if not role:
+                if self.command == 'GET' and urlsplit(self.path).path in ('/', '/index.html', '/developer/'):
+                    return self.login_response(303)
+                return self.login_response(401)
+            retry = 0
+        elif self.access.viewer is None:
             role, retry = 'admin', 0
         else:
             failures = self.access.private_failures if private else self.access.local_failures
@@ -252,6 +323,8 @@ class Handler(SimpleHTTPRequestHandler):
                 state = {**self.pet.snapshot(), **self.pet.station.snapshot(view)}
             if not state['vitals']['hostFresh'] and 'network' in state:
                 state['network'] = [None, None]
+            if self.access.sessions:
+                state["browserLogin"] = True
             self.send_json(state)
         elif path == '/api/summary':
             v = self.pet.current_vitals()
@@ -286,18 +359,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(self.pet.start_demo())
         elif path in ('/api/settings', '/api/ask', '/api/recover'):
             try:
-                lengths = self.headers.get_all('Content-Length', [])
-                if len(lengths) != 1 or self.headers.get('Transfer-Encoding') is not None:
-                    raise ValueError('Send a small JSON object with a content length')
-                length = int(lengths[0])
-                if not 0 < length <= 4096 or self.headers.get_content_type() != 'application/json':
-                    raise ValueError('Send a small JSON object')
-                raw = self.rfile.read(length)
-                if len(raw) != length:
-                    raise ValueError('Incomplete request body')
-                body = json.loads(raw)
-                if not isinstance(body, dict):
-                    raise ValueError('Expected an object')
+                body = self.json_object()
                 station = self.pet.station
                 if path == '/api/settings':
                     self.send_json(station.configure(body))

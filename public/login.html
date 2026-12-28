@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in · ServerByte</title>
+<script defer src="/login.js"></script>
+<style>
+  * { box-sizing: border-box }
+  :root {
+    color-scheme: light;
+    color: #172f40;
+    background: #eff4f9;
+    font: 16px/1.5 "Segoe UI", system-ui, sans-serif;
+  }
+  body {
+    display: grid;
+    place-items: center;
+    min-height: 100vh;
+    min-height: 100svh;
+    margin: 0;
+    padding: clamp(16px, 5vw, 48px);
+    background: radial-gradient(ellipse at 50% 0, #dbeaff, transparent 72%);
+  }
+  main {
+    width: min(100%, 460px);
+    background: white;
+    border: 1px solid #d9e3ee;
+    border-radius: 24px;
+    box-shadow: 0 20px 60px #17395f16;
+    padding: clamp(24px, 6vw, 44px);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -.045em;
+  }
+  .mark {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: #eaf1ff;
+  }
+  .mark svg {
+    width: 23px;
+    height: 23px;
+    stroke: #245ee1;
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  h1 {
+    margin: 28px 0 4px;
+    font-size: clamp(28px, 6vw, 36px);
+    line-height: 1.15;
+    letter-spacing: -.045em;
+  }
+  p { margin: 0; color: #566d80 }
+  fieldset { min-width: 0; margin: 24px 0 0; border: 0; padding: 0 }
+  label { display: block; margin: 0 0 6px; font-weight: 650 }
+  input, button {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid #9daec1;
+    border-radius: 10px;
+    background: white;
+    color: inherit;
+    font: inherit;
+  }
+  input + label { margin-top: 16px }
+  button {
+    margin-top: 24px;
+    border-color: #245ee1;
+    background: #245ee1;
+    color: white;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: #1949b9 }
+  button:disabled { opacity: .75; cursor: default }
+  :focus-visible { outline: 3px solid #245ee1; outline-offset: 3px }
+  #message:not(:empty), noscript p {
+    margin-top: 14px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #fff1e9;
+    color: #853615;
+  }
+</style>
+</head>
+<body>
+<main aria-labelledby="title">
+  <div class="brand">
+    <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 1v22M2 6l20 12M2 18L22 6M8 3l4 4 4-4M8 21l4-4 4 4M2 11l5-2-1-5M22 11l-5-2 1-5M2 13l5 2-1 5M22 13l-5 2 1 5"/></svg></span>
+    ServerByte
+  </div>
+  <h1 id="title">Sign in</h1>
+  <p>Use your ServerByte account to open your private home monitor.</p>
+  <form id="login" method="post" action="/api/login">
+    <fieldset id="fields" disabled>
+      <label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button id="submit" type="submit">Sign in</button>
+    </fieldset>
+    <p id="message" role="status" aria-atomic="true"></p>
+  </form>
+  <noscript><p>Enable JavaScript to sign in.</p></noscript>
+</main>
+</body>
+</html>

@@ -225,6 +225,29 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         finally:
             protected.terminate()
             protected.wait(timeout=10)
+        config.write_text(json.dumps({'services': {}, 'privateAccess': True, 'browserLogin': True}))
+        login = subprocess.Popen([sys.executable, 'server.py', '--port', '0'], env=env,
+                                 stdout=subprocess.PIPE, text=True)
+        try:
+            url = login.stdout.readline().strip().split()[-1]
+            assert url.startswith('http://127.0.0.1:')
+            page = browser.new_page(viewport={'width': 375, 'height': 840})
+            page.goto(url + '/#monitor')
+            page.fill('#username', 'viewer')
+            page.fill('#password', 'wrong')
+            page.click('#submit')
+            expect(page.locator('#message')).to_contain_text('incorrect')
+            page.fill('#password', password)
+            page.click('#submit')
+            expect(page.locator('#viewer')).to_be_visible()
+            expect(page.locator('#monitor')).to_be_visible()
+            expect(page.locator('#settings')).to_be_hidden()
+            page.click('#logout')
+            expect(page.locator('#login')).to_be_visible()
+            assert page.request.get(url + '/api/state').status == 401
+        finally:
+            login.terminate()
+            login.wait(timeout=10)
         browser.close()
     finally:
         server.terminate()

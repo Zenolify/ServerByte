@@ -17,6 +17,10 @@ function update(id,html){
 }
 async function api(path,body,signal){
   const res=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store',signal})
+  if(res.status===401 && !res.headers.has('WWW-Authenticate')){
+    location.replace('/login.html'+location.hash)
+    throw Error('Sign in again')
+  }
   if(!res.headers.get('Content-Type')?.includes('application/json'))throw Error('Request failed ('+res.status+')')
   const data=await res.json()
   if(!res.ok)throw Error(data.error||'Request failed')
@@ -224,6 +228,7 @@ async function refresh(){
     const next=await api('state?view='+view,null,controller.signal)
     if(id!==requestId)return
     document.body.dataset.access=next.readOnly?'viewer':'admin'
+    $('logout').hidden=!next.browserLogin
     $('viewer').hidden=!next.readOnly
     if(next.readOnly && $('preferences').open)$('preferences').close()
     if(next.readOnly && view==='developer'){
@@ -333,6 +338,13 @@ $('prefs').onsubmit=async e=>{
   for(const k of ['cpu','ram','disk','watts','tariff'])data[k]=Number(data[k])
   if(await submit('settings',data))$('preferences').close()
   else alert('Could not save changes. Check the fields and try again.')
+}
+$('logout').onclick=async()=>{
+  try{
+    const result=await fetch('/api/logout',{method:'POST'})
+    if(result.status===204){location.replace('/login.html');return}
+  }catch{}
+  toast('Sign out failed. Please try again.')
 }
 window.onhashchange=navigate
 document.addEventListener('visibilitychange',syncView)

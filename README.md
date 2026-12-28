@@ -26,6 +26,8 @@ After saving settings, choose **Finish** and double-click **[Desktop-ServerByte.
 - **Minimise to tray** or close the window to keep monitoring. Click the ServerByte snowman near the clock (check hidden icons) to restore it. Choose **Exit ServerByte** to stop it.
 - If the tray is unavailable, minimise to the taskbar. The existing `Start-ServerByte.cmd` console launcher and scheduled task remain independent alternatives. Desktop mode lasts until you exit or sign out.
 
+**Want a username and password?** Enable [browser sign-in](docs/private-access.md#browser-sign-in) for viewer access, optional local admin controls and 30-minute sessions.
+
 **Using a phone or another computer?** [Set up private viewing](#access-your-server-information-remotely) first. The default local dashboard has full controls. Keep it on a trusted machine.
 
 ## What to look for
