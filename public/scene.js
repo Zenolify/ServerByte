@@ -1,19 +1,22 @@
 // Draw on an integer pixel grid. All artwork is generated locally.
-const scene = (() => {
-  const canvas = document.querySelector('#scene'), c = canvas.getContext('2d')
+function createCompanionScene(canvas) {
+  const document=canvas.ownerDocument, view=document.defaultView, c=canvas.getContext('2d')
   const palettes = {
     winter:['#73b8ee','#ffedd1','#839fc9','#537cac','#386086','#e6f6ff','#a7ccea','#fbfdff'],
     spring:['#89d6e4','#ffdfda','#b397b6','#937998','#704965','#a5d99b','#61a18f','#f48a45'],
     summer:['#6fd8f3','#fff2bf','#62c2cd','#1b9fb9','#127ba1','#ffe0a4','#eba963','#223954'],
     autumn:['#eab486','#ffe6b1','#bd7b6c','#904e4a','#66384b','#eeb266','#bf6447','#ba795a'],
-    city:['#6957aa','#ff9895','#715397','#483775','#202c58','#4a5085','#29244e','#b8ecff']
+    city:['#6957aa','#ff9895','#715397','#483775','#202c58','#4a5085','#29244e','#b8ecff'],
+    orbit:['#111a42','#5367a1','#635695','#494674','#262c59','#97a3c8','#7482aa','#e4edff'],
+    cavern:['#152c41','#457d84','#2e666d','#22505d','#193c55','#315867','#427484','#d7f6db']
   }
   let theme='winter', action='coffee', hat='none', light='Auto', weather=false, pokeUntil=0
-  let visible=false, timer, backdropKey='', lastHour=-1
+  let visible=false, timer, backdropKey='', lastHour=-1, motion='auto'
   const backdrop=document.createElement('canvas')
   backdrop.width=canvas.width
   backdrop.height=canvas.height
-  const reduce=matchMedia('(prefers-reduced-motion: reduce)')
+  const reduce=view.matchMedia('(prefers-reduced-motion: reduce)')
+  const animated=()=>motion==='auto' && !reduce.matches
   const rect=(x,y,w,h,col)=>{ c.fillStyle=col; c.fillRect(Math.round(x),Math.round(y),w,h) }
   const seed=i=>Math.abs(Math.sin(i*345.8+17)*2593)%1
   function disk(x,y,r,col) {
@@ -23,10 +26,11 @@ const scene = (() => {
     }
   }
   function draw(ms) {
-    const t=reduce.matches?1:ms/1000, hour=new Date().getHours()
+    const t=animated()?ms/1000:1, hour=new Date().getHours()
     const night=light==='Night'||(light==='Auto'&&(hour<7||hour>=19))
     const [sky,haze,far,mid,deep,ground,shade,fur]=palettes[theme]
     const winter=theme==='winter', city=theme==='city', summer=theme==='summer'
+    const orbit=theme==='orbit', cavern=theme==='cavern'
     // Keep one 400 × 148 background. Only the companion and particles animate.
     const key=theme+night
     if(key!==backdropKey){
@@ -35,11 +39,16 @@ const scene = (() => {
       gradient.addColorStop(0,night?'#101736':sky)
       gradient.addColorStop(1,night?(city?'#af498e':'#738bba'):haze)
       rect(0,0,400,148,gradient)
-      if(night) for(let i=0;i<86;i++) rect(seed(i)*400,seed(i+90)*72,1,1,i%4?'#ffffffaa':'white')
-      disk(89,31,13,night?'#fff2c9':'#fff4ad')
-      if(night) disk(94,27,11,'#192447')
-      for(let i=0;i<9;i++){
-        const x=(i*83+t*(i%3+1))%500-64,y=12+seed(i)*46
+      if(night||orbit) for(let i=0;i<86;i++) rect(seed(i)*400,seed(i+90)*72,1,1,i%4?'#ffffffaa':'white')
+      if(orbit){
+        disk(89,40,26,'#e9a9ad');disk(84,34,21,'#eec3b2')
+        for(let j=0;j<27;j++)rect(49+j*3,49-j*.64,4,2,'#f9e5c6')
+      }else if(!cavern){
+        disk(89,31,13,night?'#fff2c9':'#fff4ad')
+        if(night) disk(94,27,11,'#192447')
+      }
+      for(let i=0;i<9&&!orbit&&!cavern;i++){
+        const x=(i*83)%500-64,y=12+seed(i)*46
         for(let k=0;k<5;k++) rect(x+k*8,y+(k%3)*2,11+2*k,7-k,night?'#aeccff30':'#ffffff69')
       }
       for(let layer=0;layer<2;layer++){
@@ -60,7 +69,7 @@ const scene = (() => {
       }
       if(summer){
         rect(0,78,400,36,mid)
-        for(let j=0;j<95;j++)rect((seed(j)*400+t*4)%400,79+seed(j+87)*29,4+j%11,1,'#98f2fc')
+        for(let j=0;j<95;j++)rect(seed(j)*400,79+seed(j+87)*29,4+j%11,1,'#98f2fc')
         rect(0,106,400,4,'#fff7cd')
       }
       rect(0,110,400,38,ground)
@@ -82,7 +91,25 @@ const scene = (() => {
           }
         }
       }
-      if(!city){
+      if(orbit){
+        for(const x of [22,121,276,342]){
+          const size=Math.floor(10+seed(x)*15)
+          for(let y=0;y<5;y++)rect(x-y*2,122+y,x%7+size+y*4,1,shade)
+        }
+        for(const x of [146,256]){
+          rect(x,73,2,37,deep);rect(x-4,73,10,4,'#dde3fb')
+          rect(x-1,73,4,3,'#a0f3fd')
+        }
+      }else if(cavern){
+        for(const x of [16,62,108,148,253,297,344,386]){
+          const h=Math.round(20+seed(x)*45)
+          for(let j=0;j<h;j++){
+            rect(x+j/5,110-j,15-j/5,2,j%7===0?'#a1efd2':'#60b1ad')
+            if(j<h*.7)rect(x-j/4,j,14-j/4,2,deep)
+          }
+          rect(x+6,111-h,8,2,'#d5ffdf')
+        }
+      }else if(!city){
         for(const x of [8,38,65,103,142,265,291,335,369,393]){
           if(!summer||x<80||x>320)tree(x,111,Math.round(30+seed(x)*53))
         }
@@ -90,7 +117,7 @@ const scene = (() => {
           for(const x of [74,275,315]){
             rect(x,87,38,25,'#774859');rect(x+4,90,30,22,'#a96655')
             rect(x+25,67,5,17,'#663946')
-            for(let j=0;j<3;j++)disk(x+27+Math.sin(t+j)*3,64-((t*5+j*7)%21),2+j,'#f4fcff80')
+            for(let j=0;j<3;j++)disk(x+27+j*2,61-j*6,2+j,'#f4fcff80')
             for(let j=0;j<18;j++){
               rect(x+19-j*1.45,71+j,Math.round(3+j*2.9),2,deep)
               rect(x+18-j*1.4,70+j,5,2,winter?'white':shade)
@@ -108,20 +135,23 @@ const scene = (() => {
       }
       if(night){
         rect(0,0,400,148,'#0c174555')
-        if(!city&&!summer)for(const x of [74,275,315])for(const k of [6,26])rect(x+k,95,6,8,'#ffcf7a')
+        if(!city&&!summer&&!orbit&&!cavern)for(const x of [74,275,315])for(const k of [6,26])rect(x+k,95,6,8,'#ffcf7a')
       }
       for(let j=0;j<10;j++)rect(171+j%2*3,110+j,58-j%2*6,1,'#16264643')
       backdrop.getContext('2d').drawImage(canvas,0,0)
     }else c.drawImage(backdrop,0,0)
-    if(weather)for(let i=0;i<75;i++){
+    if(weather && animated())for(let i=0;i<75;i++){
       const x=(seed(i)*410+Math.sin(t+i)*5)%400,y=(seed(137+i)*150+t*(city?47:7+i%8))%149
       if(summer){if(y>77&&y<107)rect(x,y,2,1,'white')}
-      else rect(x,y,city?1:2,city?5:2,winter?'#ffffffcc':city?'#90dffc91':theme==='spring'?'#ffc0dd':'#ec753d')
+      else rect(x,y,city?1:2,city?5:2,winter||orbit?'#ffffffcc':cavern?'#a1efd2':city?'#90dffc91':theme==='spring'?'#ffc0dd':'#ec753d')
     }
-    const pat=ms<pokeUntil, sleep=action==='sleep', bob=Math.round(Math.sin(t*2)*1.4)
+    const pat=ms<pokeUntil, sleep=action==='sleep', hot=action==='hot', fixing=action==='fix'
+    const relieved=action==='recovered', worried=['warn','ram','disk','cpu'].includes(action)
+    const bob=Math.round(Math.sin(t*(sleep?1.5:2))*(animated()?1.2:0))
+    const jitter=hot&&animated()?Math.round(Math.sin(t*17)):0
     const ink='#202443', glow='#5ff3f2', scarf='#fa4d50'
     c.save()
-    c.translate(200,111-(pat?Math.round(Math.abs(Math.sin(t*10))*6):0))
+    c.translate(200+jitter,111-(pat?Math.round(Math.abs(Math.sin(t*10))*6):0))
     c.scale(2,2)
     const box=(x,y,w,h,color)=>rect(x,y,w,h,color)
     const oval=(x,y,r,color)=>{disk(x,y,r+1,ink);disk(x,y,r,color)}
@@ -143,13 +173,24 @@ const scene = (() => {
     if(winter){
       box(-9,-25,18,3,ink);box(-6,-31,12,7,ink);box(-6,-27,12,2,scarf)
     }
-    const blink=pat||sleep||t%4.5>4.28
+    if(hat==='beanie'){
+      box(-9,-26,18,4,'#793ec7');box(-6,-31,12,6,'#985fe4');disk(0,-32,2,'#e3c9ff')
+    }
+    if(hat==='headphones'){
+      box(-8,-26,16,3,ink)
+      for(const x of [-12,9]){box(x,-23,3,10,ink);box(x,-21,3,6,'#fca65b')}
+    }
+    const blink=pat||sleep||hot||relieved||t%4.5>4.28
     for(const x of [-5,3]){
       box(x,-17,2,blink?1:3,city?glow:ink)
+      if(hot||worried)box(x,-19+(x<0?0:1),2,1,city?glow:ink)
       if(!blink)box(x,-17,1,1,'white')
       box(x<0?-7:5,-14,2,1,'#f28887')
     }
     box(-1,-15,winter?4:2,2,winter||summer?'#f69322':city?glow:ink)
+    if(hot||worried)box(0,-12,3,1,ink)
+    if(relieved){box(-3,-12,7,1,ink);box(-2,-11,5,1,ink)}
+    if(hat==='visor'){box(-8,-19,17,5,'#235388');box(-7,-19,15,3,'#75eaeeaa');box(-6,-18,4,1,'#ddffff')}
     if(hat==='scarf'||winter){
       const color=hat==='scarf'?'#04ae9d':scarf
       box(-7,-11,14,3,color);box(3,-9,3,6,color)
@@ -163,6 +204,17 @@ const scene = (() => {
     if(pat){
       box(-3,-35,7,3,scarf);box(-2,-32,5,2,scarf);box(-1,-30,3,1,scarf)
       for(const x of [-3,1])box(x,-36,3,1,scarf)
+    }else if(hot){
+      for(let i=0;i<3;i++){
+        const x=11+i*4,y=-25+Math.round((t*12+i*5)%10)
+        box(x,y,1,2,'#a5f0ff');box(x-1,y+2,3,3,'#50c5f0')
+      }
+      for(const x of [-7,6])box(x,-14,3,2,'#fa6b67')
+    }else if(relieved){
+      for(let i=0;i<3;i++){
+        const x=-19+i*19,y=-24-Math.round((t*5+i*3)%8)
+        box(x-2,y,5,1,'#ffeb80');box(x,y-2,1,5,'#ffeb80')
+      }
     }else if(action==='coffee'){
       box(8,-11,6,6,'#fff3db');box(9,-11,4,1,'#6b3f45');box(14,-10,2,4,'#fff3db')
       for(let i=0;i<3;i++)box(9+i,-14-(t*3+i*3)%8,1,2,'#ffffffcd')
@@ -180,11 +232,13 @@ const scene = (() => {
     }else if(action==='camera'){
       box(7,-14,12,9,ink);disk(13,-10,3,glow);disk(13,-10,2,deep);box(8,-16,4,2,'#acccda')
       if(t%2<.16)box(16,-17,4,4,'white')
-    }else if(action==='fix'){
-      box(10,-17,3,13,'#929eac');box(8,-19,7,4,'#d3dde9');box(10,-19,3,2,deep)
+    }else if(fixing){
+      const lift=Math.round(Math.sin(t*5)*2)
+      box(10,-17+lift,3,13,'#929eac');box(8,-19+lift,7,4,'#d3dde9');box(10,-19+lift,3,2,deep)
+      for(let i=0;i<3;i++)box(9+i*4,-27+(Math.floor(t*6+i)%3),2,1,'#ffdf77')
     }else if(sleep){
       for(let i=0;i<3;i++){
-        const x=11+i*4,y=-19-i*5
+        const x=11+i*4,y=-19-i*5-Math.round((t*3+i)%4)
         box(x,y,4,1,'white');box(x+1,y+1,2,1,'white');box(x,y+2,4,1,'white')
       }
     }else{
@@ -195,22 +249,24 @@ const scene = (() => {
   function repaint(){
     clearTimeout(timer)
     if(!visible || document.hidden)return
-    const now=performance.now()
+    const now=view.performance.now()
     lastHour=new Date().getHours()
     draw(now)
-    // A static scene needs just one more paint when the pet interaction expires.
-    if(!reduce.matches && weather)timer=setTimeout(repaint,160)
-    else if(now<pokeUntil)timer=setTimeout(repaint,Math.ceil(pokeUntil-now))
+    if(animated() && (weather || now<pokeUntil || ['sleep','hot','fix','recovered'].includes(action))){
+      timer=setTimeout(repaint,160)
+    }else if(now<pokeUntil)timer=setTimeout(repaint,Math.ceil(pokeUntil-now))
   }
   reduce.addEventListener('change',repaint)
   return {
     visible(on){visible=on;repaint()},
+    destroy(){visible=false;clearTimeout(timer);reduce.removeEventListener('change',repaint)},
+    motion(value){motion=value;repaint()},
     set(s,mode){
       if(theme===s.theme && hat===s.hat && action===mode && lastHour===new Date().getHours())return
-      theme=s.theme;hat=s.hat;action=mode;repaint()
+      theme=Object.hasOwn(palettes,s.theme)?s.theme:'winter';hat=s.hat;action=mode;repaint()
     },
-    pat(){pokeUntil=performance.now()+1300;repaint()},
+    pat(){pokeUntil=view.performance.now()+1300;repaint()},
     daylight(){light=({Auto:'Day',Day:'Night',Night:'Auto'})[light];repaint();return light+' light'},
     weather(){weather=!weather;repaint();return weather}
   }
-})()
+}

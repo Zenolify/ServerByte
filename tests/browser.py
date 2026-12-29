@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(page.locator('#preferences')).to_be_visible()
         page.click('#cancel')
         page.click('nav a[href="#pet"]')
-        for theme in ('spring', 'summer', 'autumn', 'city', 'winter'):
+        for theme in ('spring', 'summer', 'autumn', 'city', 'orbit', 'cavern', 'winter'):
             page.select_option('#theme', theme)
             expect(page.locator('body')).to_have_attribute('data-theme', theme)
             page.wait_for_timeout(160)
@@ -125,9 +125,10 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 const a=document.querySelector('canvas').getContext('2d').getImageData(0,0,400,148)
                 return new Set(new Uint32Array(a.data.buffer)).size>50
             }""")
-        # Count actual canvas copies. Force the motion preference for a deterministic test.
+        # Count actual canvas copies with the low-resource setting.
         page.emulate_media(reduced_motion='no-preference')
         expect(page.locator('#weather')).to_have_attribute('aria-pressed', 'false')
+        page.select_option('#companion-motion', 'low')
         page.evaluate("""() => {
             window.blits=0
             const ctx=document.querySelector('canvas').getContext('2d')
@@ -137,6 +138,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.wait_for_timeout(850)
         assert page.evaluate('window.blits') == 0
         page.click('#weather')
+        page.select_option('#companion-motion', 'auto')
         for _ in range(30):
             if page.evaluate('window.blits') >= 3:
                 break

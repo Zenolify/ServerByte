@@ -23,8 +23,9 @@ import integrations as io
 import notifications
 from local_files import checked_directory, regular_stat
 
-THEMES = ('winter', 'spring', 'summer', 'autumn', 'city')
-HATS = {'none': 0, 'scarf': 5, 'crown': 20, 'halo': 50}
+THEMES = ('winter', 'spring', 'summer', 'autumn', 'city', 'orbit', 'cavern')
+HATS = {'none': 0, 'scarf': 5, 'beanie': 10, 'crown': 20, 'headphones': 35, 'halo': 50, 'visor': 75}
+UPTIME_MILESTONES = (3600, 86400, 604800, 2592000)
 DEFAULTS = dict(serverName='Home server', location='', hardware='', chassis='sff', name='Frost', theme='winter', hat='none', cpu=85, ram=90, disk=85, watts=0, tariff=0)
 DAY = 86400
 HOST_ALERTS = ('cpu', 'ram', 'disk')
@@ -84,7 +85,8 @@ class Station:
         self.push = web_push.Channel(self.db, self.lock)
         self.settings = {**DEFAULTS, **self.read('settings', {})}
         self.insights = insights.SystemStats(cfg, pet.data_dir)
-        self.progress = self.read('progress', dict(xp=0, streak=0, rescues=0, last=0))
+        self.progress = dict(xp=0, streak=0, rescues=0, last=0, uptimeMilestone=0)
+        self.progress.update(self.read('progress', {}))
         self.incidents = self.read('incidents', {})
         # Keep the retry budget across restarts, but always require fresh evidence.
         for incident in self.incidents.values():
@@ -151,7 +153,8 @@ class Station:
                 raise ValueError('Choose a server name and case')
             if not isinstance(opts['name'], str) or not 1 <= len(opts['name'].strip()) <= 24:
                 raise ValueError('Choose a name of 1–24 characters')
-            if opts['theme'] not in THEMES or HATS.get(opts['hat'], float('inf')) > self.progress['xp']:
+            if (opts['theme'] not in THEMES or not isinstance(opts['hat'], str)
+                    or HATS.get(opts['hat'], float('inf')) > self.progress['xp']):
                 raise ValueError('Unknown theme or locked accessory')
             for key in ('cpu', 'ram', 'disk', 'watts', 'tariff'):
                 low, high = (0, 10000) if key in ('watts', 'tariff') else (1, 100)
@@ -356,6 +359,12 @@ class Station:
             if good:
                 p['xp'] += max(0, p['streak'] // 60 - old // 60)
             p['last'] = now
+            uptime = vitals.get('uptimeSeconds')
+            if (vitals.get('hostFresh') is True and vitals.get('uptimeSource') == 'server'
+                    and type(uptime) is int):
+                for milestone in UPTIME_MILESTONES:
+                    if p['uptimeMilestone'] < milestone <= uptime:
+                        p['uptimeMilestone'] = milestone
             if vitals.get('hostFresh') is False:
                 self.network = [None, None]
                 self._network_previous = None

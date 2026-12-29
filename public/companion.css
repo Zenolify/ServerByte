@@ -1,0 +1,16 @@
+body[data-theme=orbit]{--blue:#5143a1;--tint:#eeebff;background:#f7f6fc}
+body[data-theme=cavern]{--blue:#186d68;--tint:#e2f8f1;background:#f4faf8}
+.companion-controls{flex-wrap:wrap;margin-block:12px}
+.companion-controls label{display:flex;align-items:center;gap:8px}
+.floating-companion{
+  margin:0;background:#141e35;color:#edf4ff;
+  font:15px/1.4 system-ui,sans-serif;color-scheme:dark
+}
+.floating-companion main{display:grid;gap:8px;padding:12px}
+.floating-companion h1,.floating-companion p{margin:0}
+.floating-companion h1{font-size:17px;overflow-wrap:anywhere}
+.floating-companion canvas{display:block;width:100%;height:auto;image-rendering:pixelated;border-radius:8px}
+.floating-companion a{color:#b6d7ff;width:fit-content}
+
+.floating-vitals{color:#b7c9e5;font-variant-numeric:tabular-nums}
+.floating-vitals:empty{display:none}

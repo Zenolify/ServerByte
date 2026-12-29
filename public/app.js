@@ -32,19 +32,9 @@ function toast(msg){
   clearTimeout(toastTimer)
   toastTimer=setTimeout(()=>$('toast').hidden=true,5000)
 }
-function mode(s){
-  const items=Object.values(s.services),v=s.vitals,o=s.settings
-  if(v.hostFresh===false)return ['warn','Waiting for host readings']
-  if(items.some(i=>i.busy||i.incident.acted&&i.incident.since&&i.incident.until>Date.now()/1000+240))return ['fix','Checking recovery']
-  if(v.cpuPercent>=o.cpu)return ['cpu','Working hard']
-  if(v.memoryPercent>=o.ram)return ['ram','Memory is filling up']
-  if(v.diskPercent>=o.disk)return ['disk','Running out of space']
-  if(s.alerts.length||items.some(i=>i.ok===false))return ['warn','Needs attention']
-  if(items.some(i=>i.activity.streams))return ['tv','Movie time']
-  if(items.some(i=>i.activity.newAssets||i.activity.activeJobs))return ['camera','Sorting photos']
-  if(s.recovery.resting||((new Date().getHours()<6||new Date().getHours()>=23)&&v.cpuPercent<10))return ['sleep','Resting']
-  return ['coffee','Coffee break']
-}
+const scene=createCompanionScene($('scene'))
+const companionReaction=createCompanionReaction()
+installCompanionControls(scene,toast)
 function details(item){
   const info=[item.detail]
   if(['Java status','Bedrock UDP status'].includes(item.detail)){
@@ -271,10 +261,10 @@ function render(){
   $('system').textContent=' · '+s.system
   if(page==='dashboard')dashboard(s, services, stale)
   if(page==='pet'){
-    const [action,mood]=mode(s)
+    const [action,mood]=companionReaction(s)
     if(document.activeElement!==$('theme'))$('theme').value=o.theme
     $('eyebrow').textContent=s.system.toUpperCase()+'  /  '+(v.uptimeSeconds==null?'UPTIME UNKNOWN':'UP '+age(v.uptimeSeconds).toUpperCase())
-    $('greeting').textContent=o.name+'’s '+({winter:'snow village',spring:'blossom garden',summer:'beach',autumn:'woodland',city:'server room'})[o.theme]
+    $('greeting').textContent=o.name+'’s '+(companionThemes[o.theme]||companionThemes.winter)
     $('mood').textContent=mood
     $('level').textContent='Lv '+(1+Math.floor(p.xp/60))+' · '+p.xp+' XP'
     scene.set(o,action)
@@ -288,7 +278,7 @@ function render(){
       $('pokes').textContent=s.pokes+(s.pokes===1?' pet':' pets')
     }
     $('streak').textContent=age(p.streak)+' healthy'
-    update('medals',[['First hello',s.pokes],['One hour healthy',p.streak>=3600],['First rescue',p.rescues],['100 XP',p.xp>=100]].map(([title,won])=>tag((won?'✓ ':'')+title,won?'won':'')).join(''))
+    update('medals',[['First hello',s.pokes],['One hour healthy',p.streak>=3600],['First rescue',p.rescues],['100 XP',p.xp>=100],...uptimeMedals.map(([seconds,title])=>[title,p.uptimeMilestone>=seconds])].map(([title,won])=>tag((won?'✓ ':'')+title,won?'won':'')).join(''))
   }
   if(page==='monitor'){
     renderSystem(s.localHardware)
@@ -489,7 +479,7 @@ $('poke').onclick=()=>{scene.pat();submit('poke')}
 $('light').onclick=e=>e.target.textContent=scene.daylight()
 $('weather').onclick=e=>{
   const on=scene.weather()
-  e.currentTarget.textContent=on?'Motion on':'Motion off'
+  e.currentTarget.textContent=on?'Weather on':'Weather off'
   e.currentTarget.setAttribute('aria-pressed',String(on))
 }
 $('full').onclick=async()=>{

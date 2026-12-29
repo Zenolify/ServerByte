@@ -4,11 +4,14 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ServerByte · Home server</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/companion.css">
+<meta name="theme-color" content="#172f40">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="/diagnostics.css">
 <link rel="stylesheet" href="/mobile.css">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<script defer src="/scene.js"></script><script defer src="/diagnostics.js"></script>
+<script defer src="/scene.js"></script><script defer src="/companion.js"></script><script defer src="/diagnostics.js"></script>
 <script defer src="/app.js"></script><script defer src="/mobile.js"></script>
 </head>
 <body>
@@ -42,13 +45,17 @@
 <section id="pet" hidden>
 <div class="line title"><div><small id="eyebrow">HOME SERVER</small><h1 id="greeting">Meeting your companion…</h1></div>
 <div class="tools" data-admin><select id="theme" aria-label="Scene">
-<option value="winter">Winter village</option><option value="spring">Cherry blossom</option><option value="summer">Summer coast</option><option value="autumn">Autumn woods</option><option value="city">Neon city</option></select>
+<option value="winter">Winter village</option><option value="spring">Cherry blossom</option><option value="summer">Summer coast</option><option value="autumn">Autumn woods</option><option value="city">Neon city</option><option value="orbit">Lunar outpost</option><option value="cavern">Crystal cavern</option></select>
 <button id="edit">Customise</button></div></div>
 <div id="world">
 <canvas id="scene" width="400" height="148" role="img" aria-label="Animated server companion"></canvas>
-<div class="overlay"><button id="light" title="Cycle daylight">Auto light</button><button id="weather" aria-pressed="false" title="Toggle scene animation and weather">Motion off</button><button id="full">Full screen</button></div>
+<div class="overlay"><button id="light" title="Cycle daylight">Auto light</button><button id="weather" aria-pressed="false" title="Toggle scene weather">Weather off</button><button id="full">Full screen</button></div>
 <button id="poke" aria-label="Pet your companion" data-admin></button>
 <div class="caption"><b id="mood"></b><span id="level"></span></div>
+</div>
+<div class="tools companion-controls">
+<label for="companion-motion">Motion <select id="companion-motion"><option value="auto">Follow system</option><option value="low">Low resource</option></select></label>
+<button id="float-companion" type="button">Float companion</button>
 </div>
 <div id="cards" class="grid"></div>
 <div class="pair" id="companion-panels"><article><div class="line"><h2>Services</h2><a href="#monitor">Details →</a></div><div id="services"></div></article>

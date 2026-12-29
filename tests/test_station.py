@@ -246,6 +246,36 @@ class HomeTests(unittest.TestCase):
         self.s.configure({'theme': 'summer'})
         self.assertEqual(self.s.read('settings', {})['theme'], 'summer')
 
+    def test_companion_unlocks_and_persistent_host_uptime(self):
+        def sample(uptime, source='server', fresh=True):
+            self.s.sample(dict(self.pet.vitals, uptimeSeconds=uptime, uptimeSource=source,
+                               hostFresh=fresh), {}, self.now)
+
+        self.s.configure({'theme': 'orbit'})
+        self.s.configure({'theme': 'cavern'})
+        for invalid in ('visor', [], 'unknown'):
+            with self.assertRaises(ValueError):
+                self.s.configure({'hat': invalid})
+        self.s.progress['xp'] = 75
+        for hat in ('beanie', 'headphones', 'visor'):
+            self.assertEqual(self.s.configure({'hat': hat})['hat'], hat)
+
+        sample(86400, source='app')
+        sample(86400, fresh=False)
+        self.assertEqual(self.s.progress['uptimeMilestone'], 0)
+        sample(86400 + 1)
+        sample(60)  # The host rebooted.
+        self.assertEqual(self.s.read('progress', {})['uptimeMilestone'], 86400)
+
+    def test_companion_loads_progress_from_previous_version(self):
+        old = dict(xp=20, streak=300, rescues=1, last=self.now)
+        with self.s.db:
+            self.s.db.execute('REPLACE INTO state VALUES (?, ?)', ('progress', json.dumps(old)))
+        self.s.db.close()
+        self.s = Station(self.pet, {'services': {}})
+        self.addCleanup(self.s.db.close)
+        self.assertEqual(self.s.snapshot('pet')['progress'], dict(old, uptimeMilestone=0))
+
     def test_tinsel_and_immich_metrics(self):
         with patch.object(io, 'request', return_value=b'{"status":"ok","spotifyConfigured":false}'):
             result = io.check({'port': 3000, 'kind': 'tinsel'})
