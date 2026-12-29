@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -99,7 +100,7 @@ class AdminToolsTests(unittest.TestCase):
     def test_monitor_restore_keeps_security_and_creates_safety_backup(self):
         backup = self.do('backup-monitor')['backups'][0]['id']
         snapshot = self.root / 'admin-backups' / backup / 'monitor.sqlite3'
-        with sqlite3.connect(snapshot) as saved:
+        with closing(sqlite3.connect(snapshot)) as saved, saved:
             self.assertEqual(saved.execute('SELECT k FROM state').fetchall(), [('progress',)])
             self.assertIsNone(saved.execute("SELECT name FROM sqlite_schema WHERE name='push_devices'").fetchone())
         with self.db:
@@ -133,7 +134,7 @@ class AdminToolsTests(unittest.TestCase):
     def test_invalid_restore_keeps_live_data(self):
         backup = self.do('backup-monitor')['backups'][0]['id']
         snapshot = self.root / 'admin-backups' / backup / 'monitor.sqlite3'
-        with sqlite3.connect(snapshot) as saved:
+        with closing(sqlite3.connect(snapshot)) as saved, saved:
             saved.execute("UPDATE state SET v=? WHERE k='progress'", ('{"xp":"bad"}',))
             saved.execute('UPDATE samples SET cpu=85')
         self.do('restore-monitor', id=backup)
