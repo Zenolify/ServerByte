@@ -93,6 +93,15 @@
     const applications = (inventory.applications || []).map(row => `${row.name} · ${row.domain}`);
     output.append(node("h3", "Cloudflare inventory"));
     if (records.length || applications.length) output.append(list([...records, ...applications]));
+    for (const app of inventory.applications || []) {
+      if (app.domain !== host.value || !app.audience) continue;
+      const use = node("button", "Use " + app.name + " audience", {type:"button"});
+      use.addEventListener("click", () => {
+        audience.value = app.audience;
+        output.replaceChildren();
+      });
+      output.append(use);
+    }
     feedback.textContent = Object.keys(inventory).length
       ? "Review the existing entries before preparing the plan."
       : "Cloudflare inventory is unavailable. Verify DNS, tunnel and Access records in Cloudflare.";

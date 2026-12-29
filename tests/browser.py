@@ -246,7 +246,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.fill('[name=serverName]', 'Home lab')
         page.fill('[name=location]', 'Study')
         page.select_option('[name=chassis]', 'tower')
-        page.fill('[name=name]', 'Nimbus')
+        page.fill('#prefs [name=name]', 'Nimbus')
         page.fill('[name=watts]', '25')
         page.fill('[name=tariff]', '30')
         page.click('#prefs .primary')

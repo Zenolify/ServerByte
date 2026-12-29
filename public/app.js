@@ -424,6 +424,7 @@ async function refresh(){
     window.reportAccess?.(!next.readOnly?'admin':next.role==='operator'?'operator':null)
     $('logout').hidden=!next.browserLogin
     $('viewer').hidden=!next.readOnly
+    $('viewer').textContent=next.role==='operator'?'Operator · Read-only':'Read-only'
     if(next.readOnly && $('preferences').open)$('preferences').close()
     if(next.readOnly && view==='diagnostics'){
       navigate()

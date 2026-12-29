@@ -89,10 +89,11 @@ body.portal-collapsed { --rail: 76px; }
 }
 #portal-navigation :is(a,button):is(:hover,.active) { background: var(--tint); color: var(--blue); }
 .portal-sidebar-footer { margin-top: auto; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.connection-dot { width: 7px; height: 7px; border-radius: 100%; background: #52dfa4; margin-left: 7px; }
-.portal-sidebar-footer:has(.bad) .connection-dot { background: #f49b8c; }
+#viewer { display: inline-block; margin-top: 1rem; }
+#remote-access, #accounts3, #admin-tools { scroll-margin-top: calc(var(--top) + 16px); }
+@media(max-width: 480px) { .portal-topbar .tools button { padding-inline: 8px; } .portal-topbar .tools { gap: 5px; } }
 .portal-collapsed .portal-brand { flex-direction: column; gap: 8px; }
-.portal-collapsed #portal-navigation span, .portal-collapsed .brand>span:last-child, .portal-collapsed #viewer { display: none; }
+.portal-collapsed #portal-navigation span, .portal-collapsed .brand>span:last-child { display: none; }
 .portal-collapsed #portal-navigation :is(a,button) { justify-content: center; }
 .portal-collapsed .portal-sidebar-footer .tag { font-size: 9px; padding: 0 1px; }
 .portal-topbar {

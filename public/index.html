@@ -35,16 +35,17 @@
 <a href="#pet" title="Companion"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20S3 15 3 9a4.5 4.5 0 0 1 9-1 4.5 4.5 0 0 1 9 1c0 6-9 11-9 11Z"/></svg><span>Companion</span></a>
 <a href="#diagnostics" title="Diagnostics" data-admin><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8l4 4v12H4V4h4ZM8 9h8M8 13h8M8 17h5"/></svg><span>Diagnostics</span></a>
 </nav>
-<div class="portal-sidebar-footer"><span class="connection-dot" aria-hidden="true"></span><span id="live" class="tag">Connecting</span><span id="viewer" class="tag" hidden>Read-only</span></div>
+<div class="portal-sidebar-footer"><span id="live" class="tag">Connecting</span></div>
 <div class="portal-topbar">
 <button id="command-button" aria-haspopup="dialog" aria-label="Search or jump to"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z"/></svg><span>Search or jump to</span><kbd>Ctrl K</kbd></button>
 <div class="tools"><button id="notifications" aria-haspopup="dialog" aria-label="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h16l-2-3v-4a6 6 0 1 0-12 0v4Zm6 3h4"/></svg><span id="notification-count" hidden></span></button><button class="limits" id="settings" data-admin>Server</button><button id="portal-settings" aria-haspopup="dialog">Settings</button><button id="logout" hidden>Sign out</button></div>
 </div>
 </header>
 <main class="wrap">
+<span id="viewer" class="tag" hidden>Read-only</span>
 <div id="warning" role="alert" hidden></div>
 <section id="dashboard">
-<div class="line title dashboard-title"><img id="portal-mascot-art" src="/serverbyte.png" width="80" height="80" alt="" hidden><div><small>YOUR WORKSPACE</small><h1 id="server-name">Home server</h1><p id="server-description" hidden></p></div><div class="tools"><button id="layout" aria-haspopup="dialog">Edit layout</button><button class="limits" data-admin>Edit server</button></div></div>
+<div class="line title dashboard-title"><img id="portal-mascot-art" src="/serverbyte.png" width="80" height="80" alt="" hidden><div><small>YOUR WORKSPACE</small><h1 id="server-name">Home server</h1><p id="server-description" hidden></p></div><div class="tools"><button id="layout" aria-haspopup="dialog">Edit layout</button></div></div>
 <section id="quick-access" aria-label="Pinned services" data-admin hidden>
 <h2>Shortcuts</h2><div id="quick-links"></div>
 </section>
