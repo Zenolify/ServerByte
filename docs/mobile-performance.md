@@ -29,3 +29,5 @@ The default regression test uses temporary storage. Set SB_SOAK_SAMPLES=12000 be
 ## Build provenance
 
 The Windows build uses the version in pyproject.toml. Update it once per release candidate. CI checks the installer filename and checksum, and writes build.json containing the exact checked-out revision, version, size and digest. A PR build can use the CI test revision. This workflow has read-only repository permissions. No tags, signing, publication or installation occur.
+
+For a wall-clock soak, run `python tests/soak_service.py 3600` from the source root with psutil available. This uses an ephemeral loopback listener and a temporary database, exercises three simultaneous read paths, measures resident memory after warm-up and checks worker counts and shutdown. It never registers a Windows service.

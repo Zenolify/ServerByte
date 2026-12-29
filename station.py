@@ -82,7 +82,11 @@ class Station:
             CREATE INDEX IF NOT EXISTS tc ON checks(t);
             CREATE INDEX IF NOT EXISTS te ON events(t);
         """)
-        self.push = web_push.Channel(self.db, self.lock)
+        try:
+            self.push = web_push.Channel(self.db, self.lock)
+        except Exception:
+            self.db.close()
+            raise
         self.settings = {**DEFAULTS, **self.read('settings', {})}
         self.insights = insights.SystemStats(cfg, pet.data_dir)
         self.progress = dict(xp=0, streak=0, rescues=0, last=0, uptimeMilestone=0)

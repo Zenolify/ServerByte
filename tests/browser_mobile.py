@@ -30,10 +30,10 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         for width in (320,375,414,768):
             page.set_viewport_size({'width':width,'height':812})
             for view in ('dashboard','pet','monitor','diagnostics'):
-                page.click(f'nav a[href="#{view}"]')
+                page.click(f'header nav a[href="#{view}"]')
                 expect(page.locator('#'+view)).to_be_visible()
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (view,width)
-        page.click('nav a[href="#dashboard"]')
+        page.click('header nav a[href="#dashboard"]')
         page.click('#notifications')
         context.set_offline(True)
         expect(page.locator('#privacy')).to_be_visible()

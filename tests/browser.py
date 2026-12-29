@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.goto(url)
         expect(page.locator('.brand')).to_have_text('ServerByte')
         expect(page.locator('#dashboard')).to_be_visible()
-        expect(page.locator('nav a[href="#dashboard"]')).to_have_attribute('aria-current', 'page')
+        expect(page.locator('header nav a[href="#dashboard"]')).to_have_attribute('aria-current', 'page')
         expect(page.locator('#server-name')).to_have_text('Home server')
         expect(page.locator('#pet')).to_be_hidden()
         page.click('#layout')
@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(page.locator('#notification-list img')).to_have_count(0)
         page.locator('#notification-panel').get_by_role('button', name='Close').click()
         page.unroute('**/api/state?view=dashboard', dashboard_data)
-        page.click('nav a[href="#pet"]')
+        page.click('header nav a[href="#pet"]')
         expect(page.locator('#greeting')).to_contain_text('Frost')
         page.click('#settings')
         expect(page.locator('#preferences')).to_be_visible()
@@ -116,7 +116,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.goto(url + '/#settings')
         expect(page.locator('#preferences')).to_be_visible()
         page.click('#cancel')
-        page.click('nav a[href="#pet"]')
+        page.click('header nav a[href="#pet"]')
         for theme in ('spring', 'summer', 'autumn', 'city', 'orbit', 'cavern', 'winter'):
             page.select_option('#theme', theme)
             expect(page.locator('body')).to_have_attribute('data-theme', theme)
@@ -186,7 +186,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         for width in (1440, 375):
             page.set_viewport_size({'width': width, 'height': 840})
             for view in ('dashboard', 'pet', 'monitor', 'diagnostics'):
-                page.click(f'nav a[href="#{view}"]')
+                page.click(f'header nav a[href="#{view}"]')
                 expect(page.locator('#' + view)).to_be_visible()
                 if view == 'dashboard':
                     expect(page.locator('#server-name')).to_have_text('Home lab')
@@ -290,18 +290,18 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             expect(page.locator('#server-description')).to_be_hidden()
             expect(page.locator('#dashboard-services').get_by_role('link')).to_have_count(0)
             page.unroute('**/api/state?view=dashboard', dashboard_data)
-            page.click('nav a[href="#pet"]')
+            page.click('header nav a[href="#pet"]')
             expect(page.locator('#greeting')).to_contain_text('Frost')
-            for selector in ('#settings', '#poke', '#edit', '#theme', '#diagnostics', 'nav a[href="#diagnostics"]'):
+            for selector in ('#settings', '#poke', '#edit', '#theme', '#diagnostics', 'header nav a[href="#diagnostics"]'):
                 expect(page.locator(selector)).to_be_hidden()
-            page.click('nav a[href="#monitor"]')
+            page.click('header nav a[href="#monitor"]')
             expect(page.locator('#charts svg')).to_have_count(4)
             expect(page.locator('#checks')).to_contain_text('No checks configured')
             for selector in ('#containers', '#peers', '#cost'):
                 expect(page.locator(selector)).to_be_hidden()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             page.route('**/api/state?view=pet', stale_host)
-            page.click('nav a[href="#pet"]')
+            page.click('header nav a[href="#pet"]')
             expect(page.locator('#warning')).to_contain_text('Host readings unavailable or stale')
             expect(page.locator('#warning')).to_contain_text('D: drive failure predicted (awaiting reading)')
             expect(page.locator('#eyebrow')).to_contain_text('UPTIME UNKNOWN')

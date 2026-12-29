@@ -25,7 +25,11 @@ class RuntimeTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name)
-        env = patch.dict(os.environ, {'SERVERBYTE_DATA_DIR': folder.name}, clear=True)
+        # Retain OS runtime variables (especially SystemRoot for Windows entropy providers).
+        isolated = {k: v for k,v in os.environ.items()
+                    if not k.upper().startswith(('SERVERBYTE_', 'FROSTBYTE_', 'TRIGGER_'))}
+        isolated['SERVERBYTE_DATA_DIR'] = folder.name
+        env = patch.dict(os.environ, isolated, clear=True)
         env.start()
         self.addCleanup(env.stop)
 
@@ -83,6 +87,12 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(chart['insights']['covered'], 300)
         self.assertEqual(chart['insights']['received'], 600)
         self.assertGreaterEqual(chart['maxGap'], 60)
+
+    def test_startup_failure_releases_exclusive_database(self):
+        with patch('web_push.Channel', side_effect=ValueError('invalid contact')):
+            with self.assertRaises(ValueError):
+                self.monitor({})
+        self.monitor({})
 
     def test_limits_and_retention_preserve_state(self):
         for key, lo, hi in [('serviceIntervalSeconds',10,60), ('networkIntervalSeconds',5,60),
