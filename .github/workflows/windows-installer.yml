@@ -28,6 +28,10 @@ jobs:
           python prepare_release.py "${{ runner.temp }}\ServerByte-build" (git rev-parse HEAD)
           if ($LASTEXITCODE -ne 0) { throw 'Invalid build metadata' }
           $installer = Get-ChildItem -LiteralPath "${{ runner.temp }}\ServerByte-build" -Filter '*.exe' -File
+          $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash
+          "Unsigned test build from $(git rev-parse HEAD)" >> $env:GITHUB_STEP_SUMMARY
+          "" >> $env:GITHUB_STEP_SUMMARY
+          "$($installer.Name) SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
           "artifact=$($installer.BaseName)" >> $env:GITHUB_OUTPUT
         id: installer
       - uses: actions/upload-artifact@v4

@@ -2,11 +2,11 @@
 
 # ServerByte
 
-[Website and Windows 0.3.0 test checklist](docs/test-0.3.0.md)
+[Windows 0.3.1 upgrade guide](docs/update-centre.md) · [Website and Windows 0.3.0 test checklist](docs/test-0.3.0.md)
 
 ServerByte is a private website that runs on your home server. Open it in a browser to see CPU and memory use, disk space, service health and outages.
 
-**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/review/serverbyte-v03.zip)** · [Setup help](docs/setup.md)
+**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/main.zip)** · [Setup help](docs/setup.md)
 
 **First run** — use `Setup-ServerByte.cmd` to choose what to monitor. **Returning users** — use `Start-ServerByte.cmd` to open your saved configuration.
 

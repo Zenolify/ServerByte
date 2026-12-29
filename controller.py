@@ -11,6 +11,12 @@ def recovery_controller(cfg, *, name='ServerByte-Recovery-v1'):
         yield
         return
 
+    with single_instance(name):
+        yield
+
+
+@contextmanager
+def single_instance(name):
     if sys.platform == 'win32':
         import ctypes
         from ctypes import wintypes

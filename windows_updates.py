@@ -10,12 +10,13 @@ import re
 import subprocess
 import sys
 import tempfile
+from threading import Lock
 import time
 from urllib import request
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
-from local_files import checked_directory, read_bounded, regular_stat, replace_private
+from local_files import checked_directory, open_regular, read_bounded, regular_stat, replace_private
 import release_check
 
 LIMIT = 150 * 1024 * 1024
@@ -24,6 +25,8 @@ REPO = 'https://github.com/Zenolify/ServerByte/releases/download/'
 DIGEST = re.compile(r'sha256:([a-f0-9]{64})')
 THUMBPRINT = re.compile(r'[A-Fa-f0-9]{40}')
 INSTALLER = re.compile(r'ServerByte-(\d+\.\d+\.\d+)-Windows\.exe')
+CHANNELS = ('stable', 'beta')
+NOTES_LIMIT = 4096
 
 
 def label(version):
@@ -81,6 +84,16 @@ def download(asset, output, *, enabled=lambda: True):
             output.write(chunk)
     if received != size or digest.hexdigest() != expected:
         raise ValueError('Installer download integrity check failed')
+
+
+def verify_digest(path, size, expected):
+    stream, info = open_regular(path, limit=LIMIT)
+    with stream:
+        digest = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+        if info.st_size != size or digest.hexdigest() != expected:
+            raise ValueError('Cached installer integrity check failed')
 
 
 def signature(path):
@@ -144,9 +157,50 @@ class Updates:
     def __init__(self, root, executable):
         self.root = root / 'updates'
         self.preference = root / 'automatic-updates'
+        self.channel_preference = root / 'update-channel'
         self.last_check = root / 'last-update-check'
         self.staged = root / 'staged-update'
         self.executable = executable
+        self._operation = Lock()
+        self._status_lock = Lock()
+        try:
+            current = label(release_check.installed_version())
+        except (OSError, ValueError):
+            current = ''
+        self._status = dict(channel=self._read_channel(), current=current,
+                            latest='', notes='', state='unchecked')
+
+    def _read_channel(self):
+        try:
+            value = read_bounded(self.channel_preference, 7).decode('ascii').strip()
+        except (OSError, ValueError):
+            return 'stable'
+        return value if value in CHANNELS else 'stable'
+
+    def channel(self):
+        return self.status()['channel']
+
+    def set_channel(self, value):
+        if value not in CHANNELS:
+            raise ValueError('Unknown update channel')
+        with self._status_lock:
+            if self._status['channel'] != value:
+                replace_private(self.staged, b'')
+                replace_private(self.last_check, b'')
+                replace_private(self.channel_preference, f'{value}\n'.encode('ascii'))
+                self._status.update(channel=value, latest='', notes='', state='unchecked')
+
+    def status(self):
+        with self._status_lock:
+            return self._status.copy()
+
+    def _progress(self, channel, state, progress, message, **details):
+        with self._status_lock:
+            if self._status['channel'] != channel:
+                raise ValueError('Update channel changed during the check')
+            self._status.update(state=state, **details)
+        if progress is not None:
+            progress(message)
 
     def automatic(self):
         try:
@@ -166,6 +220,20 @@ class Updates:
 
     def cached(self, version):
         return self.root / filename(version)
+
+    def _digest_file(self, version):
+        return self.cached(version).with_suffix('.sha256')
+
+    def _verify_cached_digest(self, version):
+        try:
+            size_text, digest_text = read_bounded(self._digest_file(version), 100).decode('ascii').split()
+        except FileNotFoundError:
+            raise ValueError('Missing staged installer integrity metadata') from None
+        digest = DIGEST.fullmatch(digest_text)
+        size = int(size_text)
+        if not digest or not 0 < size <= LIMIT:
+            raise ValueError('Invalid cached installer integrity metadata')
+        verify_digest(self.cached(version), size, digest[1])
 
     def versions(self):
         try:
@@ -189,14 +257,20 @@ class Updates:
         if found != publisher or signed_version != f'{label(version)}.0':
             raise ValueError('Installer signer or signed version did not match')
 
-    def stage(self, data, version, publisher):
+    def stage(self, data, version, publisher, *, enabled=None):
+        if enabled is None:
+            enabled = self.automatic
         path = self.cached(version)
+        asset = release_asset(data, version)
+        _, size, digest = asset
+        manifest = f'{size} sha256:{digest}\n'.encode('ascii')
         try:
+            verify_digest(path, size, digest)
             self.verify(path, version, publisher)
+            replace_private(self._digest_file(version), manifest)
             return
         except (FileNotFoundError, ValueError):
             pass
-        asset = release_asset(data, version)
         temporary = None
         try:
             checked_directory(self.root.parent)
@@ -205,12 +279,13 @@ class Updates:
             with tempfile.NamedTemporaryFile(dir=self.root, prefix='.download-',
                                              suffix='.exe', delete=False) as stream:
                 temporary = Path(stream.name)
-                download(asset, stream, enabled=self.automatic)
+                download(asset, stream, enabled=enabled)
             self.verify(temporary, version, publisher)
-            if not self.automatic():
-                raise ValueError('Automatic updates were disabled')
+            if not enabled():
+                raise ValueError('Update preferences changed')
             if os.path.lexists(path):
                 regular_stat(path)
+            replace_private(self._digest_file(version), manifest)
             temporary.replace(path)
         finally:
             if temporary is not None:
@@ -218,10 +293,11 @@ class Updates:
 
     def staged_for(self, current):
         try:
-            running, target = read_bounded(self.staged, 64).decode('ascii').split()
+            running, target, *channels = read_bounded(self.staged, 64).decode('ascii').split()
             recorded_current = release_check.version(running)
             recorded_target = release_check.version(target)
-            if recorded_current == current and recorded_target > current:
+            if ((channels or ['stable']) == [self.channel()]
+                    and recorded_current == current and recorded_target > current):
                 regular_stat(self.cached(current))
                 regular_stat(self.cached(recorded_target))
                 return recorded_target
@@ -229,33 +305,68 @@ class Updates:
             pass
         return None
 
-    def check(self):
-        if not self.automatic():
+    def check(self, progress=None, *, manual=False):
+        automatic = self.automatic()
+        if not automatic and not manual:
             raise ValueError('Automatic updates are disabled')
+        if not self._operation.acquire(blocking=False):
+            raise ValueError('An update operation is already in progress')
+        channel = self.channel()
+        try:
+            return self._check(channel, progress, automatic)
+        except Exception:
+            with self._status_lock:
+                if self._status['channel'] == channel:
+                    self._status.update(state='error')
+            raise
+        finally:
+            self._operation.release()
+
+    def _check(self, channel, progress, automatic):
         current = release_check.installed_version()
-        replace_private(self.last_check, f'{int(time.time())}\n'.encode())
-        publisher, _ = signature(self.executable)
-        data = release_check.metadata()
+        self._progress(channel, 'checking', progress, 'Checking release metadata…', current=label(current))
+        with self._status_lock:
+            if self._status['channel'] != channel:
+                raise ValueError('Update channel changed during the check')
+            replace_private(self.last_check, f'{int(time.time())}\n'.encode())
+        data = release_check.latest_metadata(channel)
         latest = release_check.version(data['tag_name'])
+        notes = data.get('body')
+        details = dict(latest=label(latest), notes=notes[:NOTES_LIMIT] if isinstance(notes, str) else '')
         if latest <= current:
-            replace_private(self.staged, b'')
+            self._progress(channel, 'up-to-date', progress, 'ServerByte is up to date.', **details)
+            self._record_stage(channel, b'')
             return None
-        if self.staged_for(current) != latest:
-            replace_private(self.staged, b'')
+        self._progress(channel, 'available', progress, f'Update {label(latest)} is available.', **details)
+        staged = self.staged_for(current) == latest
+        if not staged:
+            self._record_stage(channel, b'')
+        if not automatic:
+            if staged:
+                self._progress(channel, 'staged', progress, 'Update is already staged.')
+            return latest
+
+        def enabled():
+            return self.automatic() and self.channel() == channel
+
+        publisher, _ = signature(self.executable)
 
         # Stage the exact running version first so the new installation can roll back.
         try:
             self.verify(self.cached(current), current, publisher)
+            self._verify_cached_digest(current)
         except (FileNotFoundError, ValueError):
-            url = release_check.RELEASE_API.removesuffix('/latest') + '/tags/'
+            self._progress(channel, 'staging', progress, 'Preparing the rollback installer…')
+            url = release_check.RELEASES_API + '/tags/'
             try:
                 current_data = release_check.metadata(url + 'v' + label(current))
             except HTTPError as error:
                 if error.code != 404:
                     raise
                 current_data = release_check.metadata(url + label(current))
-            self.stage(current_data, current, publisher)
-        self.stage(data, latest, publisher)
+            self.stage(current_data, current, publisher, enabled=enabled)
+        self._progress(channel, 'staging', progress, 'Downloading and verifying the update installer…')
+        self.stage(data, latest, publisher, enabled=enabled)
 
         # Retain the running installer, its latest rollback candidate, and the pending update.
         older = [version for version in self.versions() if version < current]
@@ -263,9 +374,19 @@ class Updates:
         for version in self.versions():
             if version not in retained:
                 self.cached(version).unlink(missing_ok=True)
-        record = f'{label(current)} {label(latest)}\n'.encode('ascii')
-        replace_private(self.staged, record)
+                self._digest_file(version).unlink(missing_ok=True)
+        record = f'{label(current)} {label(latest)} {channel}\n'.encode('ascii')
+        self._record_stage(channel, record)
+        self._progress(channel, 'staged', progress, 'Verified update is ready to install.')
         return latest
+
+    def _record_stage(self, channel, record):
+        with self._status_lock:
+            if self._status['channel'] != channel:
+                raise ValueError('Update channel changed during the check')
+            if record and not self.automatic():
+                raise ValueError('Automatic updates were disabled')
+            replace_private(self.staged, record)
 
     def choices(self):
         current = release_check.installed_version()
@@ -274,23 +395,36 @@ class Updates:
         rollback = next((version for version in versions if version < current), None)
         return update, rollback
 
-    def launch(self, version):
+    def launch(self, version, *, before_launch=None, recovery=False):
+        with self._operation:
+            self._launch(version, before_launch, recovery)
+
+    def _launch(self, version, before_launch, recovery):
+        publisher, _ = signature(self.executable)
+        if recovery:
+            self._launch_verified(version, publisher, before_launch)
+            return
         current = release_check.installed_version()
         if version == current:
             raise ValueError('Select an update or rollback installer')
-        publisher, _ = signature(self.executable)
         if version > current:
-            if self.staged_for(current) != version:
+            target = self.staged_for(current)
+            if target != version:
                 raise ValueError('No staged update with a rollback installer')
+        if version > current or before_launch is not None:
             rollback = self.cached(current)
             with locked_installer(rollback):
                 self.verify(rollback, current, publisher)
-                self._launch_verified(version, publisher)
+                self._verify_cached_digest(current)
+                self._launch_verified(version, publisher, before_launch)
         else:
-            self._launch_verified(version, publisher)
+            self._launch_verified(version, publisher, before_launch)
 
-    def _launch_verified(self, version, publisher):
+    def _launch_verified(self, version, publisher, before_launch):
         path = self.cached(version)
         with locked_installer(path):
             self.verify(path, version, publisher)
-            os.startfile(path, 'runas')
+            self._verify_cached_digest(version)
+            if before_launch is not None:
+                before_launch()
+            os.startfile(path, 'open')

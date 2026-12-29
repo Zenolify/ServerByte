@@ -1,5 +1,6 @@
 [Setup]
 AppId=Zenolify.ServerByte
+AppMutex=Global\ServerByte-Installed-v1
 AppName=ServerByte
 AppVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}.0
@@ -36,6 +37,9 @@ Name: "{group}\ServerByte"; Filename: "{app}\ServerByte.exe"; WorkingDir: "{app}
 Name: "{group}\ServerByte Setup"; Filename: "{app}\ServerByte.exe"; Parameters: "--setup"; WorkingDir: "{app}"
 
 Name: "{group}\ServerByte Boot Monitor"; Filename: "{app}\ServerByte.exe"; Parameters: "--service-dashboard"; Tasks: bootservice
+
+[Run]
+Filename: "{app}\ServerByte.exe"; Parameters: "--after-upgrade"; WorkingDir: "{app}"; Description: "Open ServerByte as the original user"; Flags: postinstall nowait skipifsilent runasoriginaluser unchecked
 
 [Code]
 const
