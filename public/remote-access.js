@@ -27,6 +27,7 @@
   const cloud = node("fieldset", "", {class: "remote-access-cloud"});
   const controls = node("div", "", {class: "remote-access-controls"});
   let pending = false;
+  let displayVersion = 0;
 
   function field(label, input) {
     const element = node("label", label);
@@ -48,6 +49,7 @@
     form.setAttribute("aria-busy", "true");
     for (const button of form.querySelectorAll("button")) button.disabled = true;
     const fields = JSON.stringify(Object.fromEntries(new FormData(form)));
+    const version = displayVersion;
     try {
       const response = await fetch("/api/remote-access", {
         method: "POST",
@@ -57,10 +59,11 @@
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Remote access request failed.");
+      if (version !== displayVersion) return;
       feedback.textContent = "";
       if (fields === JSON.stringify(Object.fromEntries(new FormData(form)))) render(data);
     } catch (error) {
-      feedback.textContent = error.message;
+      if (version === displayVersion) feedback.textContent = error.message;
     } finally {
       pending = false;
       form.removeAttribute("aria-busy");
@@ -115,6 +118,27 @@
     ];
     output.append(node("h3", "Verification"), list(checks),
       node("p", "Repeat the access check on an unauthorized device and verify viewer sign-in on an approved device."));
+    if (result.mobileQr) {
+      const matrix = result.mobileQr;
+      const scale = Math.max(1, Math.floor(240 / matrix.length));
+      const size = matrix.length * scale;
+      const canvas = node("canvas", "", {
+        class: "remote-access-qr", role: "img", "aria-label": "QR code for the verified HTTPS dashboard",
+        width: size, height: size,
+      });
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, size, size);
+      context.fillStyle = "#000";
+      matrix.forEach((row, y) => row.forEach((filled, x) => {
+        if (filled) context.fillRect(x * scale, y * scale, scale, scale);
+      }));
+      output.append(node("h4", "Open on your phone"),
+        node("p", "Scan with your phone’s camera, then sign in as viewer."), canvas);
+    } else if (result.mobileQrUnavailable) {
+      output.append(node("p", "The optional QR code package is unavailable in this installation."));
+    }
   }
 
   for (const [value, label] of Object.entries({
@@ -181,6 +205,7 @@
       mount();
       wizard.hidden = !enabled;
       if (!enabled) {
+        displayVersion += 1;
         wizard.open = false;
         output.replaceChildren();
         feedback.textContent = "";

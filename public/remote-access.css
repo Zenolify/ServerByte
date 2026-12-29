@@ -39,3 +39,10 @@
   border: 1px solid var(--line, #557085);
   border-radius: .5rem;
 }
+
+.remote-access-qr {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}

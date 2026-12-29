@@ -180,6 +180,16 @@ def verify(host):
         connection.close()
 
 
+def mobile_qr(host):
+    try:
+        from qrcode import QRCode
+    except ImportError:
+        return None
+    code = QRCode(border=4)
+    code.add_data(f"https://{host}")
+    return code.get_matrix()
+
+
 def handle(station, port, body):
     if type(body) is not dict:
         raise ValueError("Remote access requests must be an object")
@@ -194,5 +204,13 @@ def handle(station, port, body):
         configured = hostname(station.cfg.get("privateHost"))
         if "hostname" in body and body["hostname"] != configured:
             raise ValueError("Verification requires the currently configured private hostname")
-        return verify(configured)
+        result = verify(configured)
+        if (station.cfg.get("browserLogin") is True and station.cfg.get("privateAccess") is True
+                and all(result.get(key) is True for key in ("tls", "reachable", "denied"))):
+            matrix = mobile_qr(configured)
+            if matrix is None:
+                result["mobileQrUnavailable"] = True
+            else:
+                result["mobileQr"] = matrix
+        return result
     raise ValueError("Choose a remote access action")

@@ -8,14 +8,14 @@ Use a disposable Windows account or a VM snapshot for unsigned builds. Keep both
 2. In PowerShell in that folder, run the checks below. Compare the printed source and SHA-256 against the **run summary** on GitHub. Stop if either differs or the source is uncertain. Matching hashes do not prove publisher identity.
 3. In the old desktop, choose **Exit ServerByte** and wait for it to stop. Close Setup and any scheduled desktop instance. With the database offline, copy the entire private folder `%LOCALAPPDATA%\ServerByte` to a separate private backup location, including hidden files. Copy custom configuration and data paths separately. Check the copies before proceeding. The old build cannot create a managed upgrade snapshot.
 4. Open the checked installer yourself, normally, with Windows protection enabled. Respect blocks or unresolved warnings. Keep the existing boot service and shortcut choices unchanged. Leave the boot service unchecked on a fresh test machine. Do not uninstall first.
-5. Select **Open ServerByte as the original user** at Finish, or open ServerByte from Start as the original standard user. Confirm the version, saved services, observe-only policy, account sign-in and history. If the old-build upgrade fails, exit, preserve the failed state separately, manually reinstall the verified previous build and restore the offline copy before restarting.
+5. Select **Open ServerByte** at Finish, or open ServerByte from Start as the original standard user. Confirm the version, saved services, observe-only policy, account sign-in and history. If the old-build upgrade fails, exit, preserve the failed state separately, manually reinstall the verified previous build and restore the offline copy before restarting.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $m = Get-Content -Raw -LiteralPath .\build.json | ConvertFrom-Json
-$name = 'ServerByte-0.3.1-Windows.exe'
+$name = 'ServerByte-0.3.2-Windows.exe'
 $hash = (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash
-if ($m.file -cne $name -or $m.version -ne '0.3.1' -or $m.signed -ne $false -or
+if ($m.file -cne $name -or $m.version -ne '0.3.2' -or $m.signed -ne $false -or
     $m.source -notmatch '^[a-f0-9]{40}$' -or $m.bytes -ne (Get-Item -LiteralPath $name).Length -or
     $m.sha256 -ne $hash -or (Get-Content -Raw -LiteralPath "$name.sha256").Trim() -ne "$hash  $name") {
     throw 'Stop. Build metadata or checksum mismatch.'

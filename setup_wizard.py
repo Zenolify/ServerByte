@@ -199,16 +199,17 @@ class Plan:
     def uninstall(self):
         return remove_setup(self.root)
 
-    def launch_desktop(self):
+    def launch_desktop(self, *, open_dashboard=False):
         self._ready()
+        options = ['--open-dashboard'] if open_dashboard else []
         if self.executable:
-            return subprocess.Popen([str(self.executable)], cwd=self.executable.parent)
+            return subprocess.Popen([str(self.executable), *options], cwd=self.executable.parent)
         executable = Path(sys.executable).with_name('pythonw.exe')
         script = self.root / 'desktop.py'
         regular_stat(script)
         if not executable.is_file():
             raise FileNotFoundError('Missing pythonw.exe')
-        return subprocess.Popen([str(executable), str(script), '--require-config'], cwd=self.root)
+        return subprocess.Popen([str(executable), str(script), '--require-config', *options], cwd=self.root)
 
     def launch(self):
         self._ready()
@@ -231,6 +232,7 @@ class Wizard:
         self.body.pack(fill='both', expand=True)
         self.body.columnconfigure(0, weight=1)
         self.start = tk.BooleanVar(window, False)
+        self.open_dashboard = tk.BooleanVar(window, False)
         self.choices = {}
         self.results = None
         self.scanning = False
@@ -384,6 +386,9 @@ class Wizard:
 
     def show_completion(self):
         self.page('Setup complete', 'Your settings are saved. Work through this checklist to start monitoring.')
+        self.open_dashboard.set(False)
+        self.ttk.Checkbutton(self.body, text='Open dashboard in browser when the desktop app starts',
+                             variable=self.open_dashboard).grid(sticky='w', pady=(0, 8))
         self.note('1. Stop any previous copy of ServerByte, then choose Open desktop app below.')
         if self.executable:
             self.note('2. Next time, open Start and search for ServerByte, or double-click this installed app:')
@@ -430,7 +435,7 @@ class Wizard:
 
     def launch_desktop(self):
         try:
-            self.plan.launch_desktop()
+            self.plan.launch_desktop(open_dashboard=self.open_dashboard.get())
         except (ValueError, OSError):
             hint = 'Check the ServerByte installation and your saved settings.' if self.executable else (
                 'Check pythonw.exe, desktop.py and your saved settings.')

@@ -104,6 +104,16 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.fill('#remote-access input[name=hostname]', 'status.example.org')
         page.click('#remote-access button[type=submit]')
         expect(page.locator('.remote-access-output')).to_contain_text('status.example.org')
+        # Render a mocked verification reply without connecting to any external host.
+        page.route('**/api/remote-access', lambda route: route.fulfill(json={
+            'tls': True, 'reachable': True, 'denied': True, 'status': 401,
+            'mobileQr': [[True, False], [False, True]],
+        }))
+        page.get_by_role('button', name='Verify configured HTTPS').click()
+        expect(page.locator('.remote-access-qr')).to_be_visible()
+        page.fill('#remote-access input[name=hostname]', 'changed.example.org')
+        expect(page.locator('.remote-access-qr')).to_have_count(0)
+        page.unroute('**/api/remote-access')
         page.click('#remote-access summary')
         page.click("#admin-tools summary")
         expect(page.locator("#admin-tools")).to_contain_text("Back up saved settings")
