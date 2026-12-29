@@ -8,6 +8,7 @@ from settings_env import setting
 import platform
 import queue
 import sqlite3
+import web_push
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -45,6 +46,8 @@ def open_monitor(database):
         db.execute('BEGIN EXCLUSIVE')
         db.commit()
         db.execute('PRAGMA journal_mode=WAL')
+        db.execute('PRAGMA wal_autocheckpoint=512')
+        db.execute('PRAGMA journal_size_limit=4194304')
         return db
     except sqlite3.Error:
         db.close()
@@ -78,6 +81,7 @@ class Station:
             CREATE INDEX IF NOT EXISTS tc ON checks(t);
             CREATE INDEX IF NOT EXISTS te ON events(t);
         """)
+        self.push = web_push.Channel(self.db, self.lock)
         self.settings = {**DEFAULTS, **self.read('settings', {})}
         self.insights = insights.SystemStats(cfg, pet.data_dir)
         self.progress = self.read('progress', dict(xp=0, streak=0, rescues=0, last=0))
@@ -164,6 +168,7 @@ class Station:
                 self.outbox.put_nowait(f'ServerByte · {name} · {title} {detail}')
             if alert:
                 self.notifications.enqueue(name, title)
+                self.push.notify()
 
     def observe(self, name, item, now):
         inc = self.incidents.setdefault(name, dict(fails=0, good=0, attempts=0, until=0, since=0))
@@ -358,10 +363,11 @@ class Station:
             self.db.execute('INSERT INTO samples VALUES (?,?,?,?,?,?,?)', (now, *values, *self.network, vitals['diskFree']))
             self.save('progress')
             self.save('incidents')
-            # Prune once per hour, keeping the 30-day query window exact.
+            # Prune once per hour, respecting the configured history window.
             if now >= self._next_cleanup or now < self._next_cleanup - 3600:
                 for table in ('samples', 'checks', 'events'):
-                    self.db.execute('DELETE FROM ' + table + ' WHERE t < ?', (now - 30 * DAY,))
+                    self.db.execute('DELETE FROM ' + table + ' WHERE t < ?', (now - self.cfg.get('retentionDays', 30) * DAY,))
+                self.db.execute('PRAGMA optimize')
                 self._next_cleanup = now + 3600
             self._history_cache.clear()
             self.persist = True
@@ -456,7 +462,7 @@ class Station:
     def pulse(self):
         # Piggyback on the existing host tick. Average idle traffic over the history interval.
         now = time.monotonic()
-        interval = 2 if now < self._watch_until else 15
+        interval = 2 if now < self._watch_until else self.cfg.get('networkIntervalSeconds', 15)
         if self._network_at and now - self._network_at < interval:
             return
         try:
@@ -485,6 +491,7 @@ class Station:
                                 if 0 <= now - t <= 60])
 
     def background(self):
+        self.push.start(self.pet.stop)
         if 'watchdog' in self.notifications.channels:
             threading.Thread(target=self.notifications.watchdog,
                              args=(self.pet.stop, self._watchdog_fresh, self._delivery_failed),
@@ -650,4 +657,4 @@ class Station:
                 except sqlite3.Error:
                     pass  # _transaction marks failed samples unavailable for recovery.
                 self.insights.poll()
-                self.pet.stop.wait(15)
+                self.pet.stop.wait(self.cfg.get('serviceIntervalSeconds', 15))

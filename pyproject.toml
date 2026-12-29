@@ -5,6 +5,7 @@ requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
+push = ["cryptography>=46.0.5"]
 mcp = ["mcp==1.30.0"]
 
 [tool.uv]

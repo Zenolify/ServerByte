@@ -60,6 +60,10 @@ def validate_config(cfg):
     if not isinstance(cfg, dict) or any(not isinstance(cfg.get(group, {}), dict)
                                         for group in ('services', 'peers')):
         raise ValueError('Expected a configuration object with service and peer mappings')
+    for key, low, high in (('serviceIntervalSeconds', 10, 60),
+                           ('networkIntervalSeconds', 5, 60), ('retentionDays', 1, 365)):
+        if key in cfg and (type(cfg[key]) is not int or not low <= cfg[key] <= high):
+            raise ValueError(f'{key} must be an integer from {low} to {high}')
     for option in ('driveHealth', 'exportMcpHealth', 'processStats', 'cpuTemperature'):
         if type(cfg.get(option, False)) is not bool:
             raise ValueError(f'{option} must be a boolean')
