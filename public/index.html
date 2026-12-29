@@ -180,7 +180,7 @@
 <form id="add-bookmark"><label>Name<input name="name" maxlength="48" required></label><label>Web address<input type="url" name="url" maxlength="2048" placeholder="https://example.com" required></label><button class="primary">Add bookmark</button></form>
 <p id="bookmark-error" role="alert" hidden></p><div id="bookmark-editor" class="portal-results"></div>
 </dialog>
-<dialog id="notification-panel" aria-labelledby="notification-title"><div class="line"><h2 id="notification-title">Notifications</h2><form method="dialog"><button>Close</button></form></div><div id="notification-list"><p>Waiting for readings.</p></div></dialog>
+<dialog id="notification-panel" aria-labelledby="notification-title"><div class="line"><h2 id="notification-title">Notifications</h2><form method="dialog"><button>Close</button></form></div><label>Show alerts <select id="notice-filter"><option value="all">All alerts</option><option value="services">Services and certificates</option><option value="host">Host and monitoring</option></select></label><div id="notification-list"><p>Waiting for readings.</p></div></dialog>
 <dialog id="layout-panel" aria-labelledby="layout-title">
 <div class="line"><h2 id="layout-title">Edit dashboard</h2><form method="dialog"><button>Done</button></form></div>
 <p>Changes are saved in this browser.</p>

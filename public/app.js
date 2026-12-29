@@ -95,13 +95,18 @@ dashboardStyle.onIconChange(() => {
   portal.renderSearch()
 })
 $('notifications').onclick = () => $('notification-panel').showModal()
+let currentNotices=[]
+$('notice-filter').onchange=()=>renderNotifications(currentNotices)
 function renderNotifications(warnings){
+  currentNotices=warnings
+  const filter=$('notice-filter').value
+  const shown=warnings.filter(item=>filter==='all'||(filter==='services')===/incident$|check failed$|certificate expires/i.test(item))
   $('notification-count').hidden = warnings.length === 0
   $('notification-count').textContent = warnings.length
   $('notifications').setAttribute('aria-label', 'Notifications, '+warnings.length+' active')
-  update('notification-list', warnings.length?
-    '<ul>'+warnings.map(message => '<li>'+esc(message)+'</li>').join('')+'</ul>':
-    '<p>No active notifications.</p>')
+  update('notification-list', shown.length?
+    '<ul>'+shown.map(message => '<li>'+esc(message)+'</li>').join('')+'</ul>':
+    (warnings.length?'<p>No matching alerts.</p>':'<p>No active notifications.</p>'))
 }
 const serviceNames = {
   immich: 'Photo library', jellyfin: 'Media server', minecraft: 'Game server',
@@ -182,6 +187,22 @@ function serviceCard(name, item, readOnly){
     (chips.length?'<div class="service-activity">'+chips.map(chip => tag(chip)).join('')+'</div>':'')+
     '<p>'+esc(serviceDetails(item))+'</p>'+(link?'<div class="service-links">'+link+pinButton(name)+'</div>':'')+'</div>'
 }
+// A bounded browser-only trace uses existing dashboard refreshes. Gaps stay visible.
+const resourceTrail=[]
+window.addEventListener('serverbyte:disconnected',()=>{resourceTrail.length=0})
+function sparkline(index){
+  if(resourceTrail.length<2)return ''
+  let path='', pen='M', last=0
+  resourceTrail.forEach(([stamp,values],i)=>{
+    const y=values[index]
+    if(!Number.isFinite(y)){pen='M';return}
+    if(stamp-last>60000)pen='M'
+    path+=pen+(30-resourceTrail.length+i)*5+' '+(29-0.27*Math.min(100,Math.max(0,y))).toFixed(1)+' '
+    pen='L'
+    last=stamp
+  })
+  return '<svg class="resource-trail" aria-hidden="true" viewBox="0 0 150 32" preserveAspectRatio="none"><path fill="none" stroke="currentColor" stroke-width="1.8" d="'+path+'"/></svg>'
+}
 function dashboard(s, services, stale){
   const v = s.vitals, o = s.settings
   $('server-name').textContent = o.serverName || 'Home server'
@@ -211,10 +232,15 @@ function dashboard(s, services, stale){
   $('score-ring').classList.toggle('has-risk', score!=null && score<100)
   $('health-message').textContent = score==null?'Waiting for fresh readings.':
     overLimit+' resource limit'+(overLimit===1?'':'s')+' reached · '+failed+' failed out of '+observed.length+' completed checks'
-  update('dashboard-resources', resources.map(([name,value,limit,sub]) => {
+  const stamp=Date.now()
+  if(!resourceTrail.length || stamp-resourceTrail.at(-1)[0]>=1000){
+    resourceTrail.push([stamp,resources.map(([,value])=>v.hostFresh===false?null:value)])
+    if(resourceTrail.length>30)resourceTrail.shift()
+  }
+  update('dashboard-resources', resources.map(([name,value,limit,sub],index) => {
     const measured = Number.isFinite(value) && v.hostFresh!==false
     return '<div><small>'+name+'</small><div class="metric">'+pct(measured?value:null)+'</div>'+
-      '<div class="track" aria-hidden="true"><i style="width:'+(measured?Math.max(0,Math.min(value,100)):0)+'%"></i></div>'+
+      '<div class="track" aria-hidden="true"><i style="width:'+(measured?Math.max(0,Math.min(value,100)):0)+'%"></i></div>'+sparkline(index)+
       '<div class="sub">'+esc(sub)+(measured && value>=limit?' · At alert limit':'')+'</div></div>'
   }).join(''))
   dashboardStyle.syncServices(services)

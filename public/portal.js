@@ -5,7 +5,7 @@ function initPortal() {
   function webUrl(value) {
     try {
       const url = new URL(value)
-      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return null
       return url.href
     } catch { return null }
   }
@@ -44,8 +44,7 @@ function initPortal() {
   }
 
   function bookmarkLink(item) {
-    return '<a class="button" href="' + esc(webUrl(item.url)) + '" target="_blank" rel="noopener noreferrer">' +
-      esc(item.name) + ' &#8599;</a>'
+    return launchLink(webUrl(item.url), currentViewer, item.name)
   }
   function renderBookmarks() {
     $('personal-shortcuts').hidden = currentViewer || !settings.bookmarks.length
@@ -58,11 +57,12 @@ function initPortal() {
     event.preventDefault()
     const form = event.currentTarget
     const name = form.elements.name.value.trim(), url = webUrl(form.elements.url.value)
-    const error = !name || !url ? 'Enter a name and an HTTP or HTTPS address without credentials.' :
+    const error = !name || !url ? 'Enter a name and a plain HTTP or HTTPS URL without credentials, query or fragment.' :
       settings.bookmarks.length >= 30 ? 'Remove a bookmark before adding another.' : ''
     $('bookmark-error').hidden = !error
     $('bookmark-error').textContent = error
     if (error) return
+    if (!launchLink(url,currentViewer)) return toast('This link is unavailable for this session.')
     settings.bookmarks.push({name, url})
     if (!save()) { settings.bookmarks.pop(); return }
     form.reset()
@@ -127,6 +127,11 @@ function initPortal() {
   $('command-query').addEventListener('input', renderSearch)
   $('launcher-query').addEventListener('input', renderSearch)
   $('command-query').addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      command.close()
+      return
+    }
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       $('command-results').querySelector('a,button')?.focus()
