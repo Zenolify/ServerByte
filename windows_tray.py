@@ -1,6 +1,9 @@
 """Notification icon on a dedicated hidden Win32 window, pumped by Tk."""
 import ctypes as c
 from ctypes import wintypes as w
+import struct
+
+from tray_health import MESSAGES
 
 UINT, HANDLE, DWORD = w.UINT, w.HANDLE, w.DWORD
 WP, LP = c.c_size_t, c.c_ssize_t
@@ -11,8 +14,43 @@ MENU_ITEMS = (
     ('show', 'Show ServerByte'),
     ('monitor', 'Open monitor'),
     ('settings', 'Settings'),
+    ('updates', 'Check for updates…'),
     ('exit', 'Exit ServerByte'),
 )
+COLORS = {
+    'starting': (114, 137, 162), 'waiting': (245, 181, 58),
+    'healthy': (48, 204, 124), 'attention': (245, 181, 58),
+    'outage': (235, 83, 89), 'stopping': (114, 137, 162),
+}
+
+
+def status_icon(rgb):
+    """Return a 32px Win32 icon resource with a status badge."""
+    size = 32
+    pixels, mask = bytearray(), bytearray()
+    for y in reversed(range(size)):
+        row_mask = 0
+        for x in range(size):
+            rgb_at = None
+            if (x - 14)**2 + (y - 15)**2 <= 14**2:
+                rgb_at = (24, 43, 63)
+            if (x - 14)**2 + (y - 11)**2 <= 5**2 or (x - 14)**2 + (y - 21)**2 <= 7**2:
+                rgb_at = (236, 248, 255)
+            if (x, y) in {(12, 10), (16, 10), (14, 19), (14, 22)}:
+                rgb_at = (24, 43, 63)
+            if (x - 24)**2 + (y - 23)**2 <= 7**2:
+                rgb_at = (24, 43, 63)
+            if (x - 24)**2 + (y - 23)**2 <= 5**2:
+                rgb_at = rgb
+            if rgb_at is None:
+                row_mask |= 1 << (size - x - 1)
+                pixels.extend((0, 0, 0, 0))
+            else:
+                red, green, blue = rgb_at
+                pixels.extend((blue, green, red, 255))
+        mask.extend(row_mask.to_bytes(4, 'big'))
+    header = struct.pack('<IiiHHIIiiII', 40, size, size * 2, 1, 32, 0, 0, 0, 0, 0, 0)
+    return header + pixels + mask
 
 
 class IconData(c.Structure):
@@ -50,8 +88,8 @@ class Tray:
         self.post = bind(user, 'PostMessageW', w.BOOL, HANDLE, UINT, WP, LP)
         create = bind(user, 'CreateWindowExW', HANDLE, DWORD, w.LPCWSTR, w.LPCWSTR,
                       DWORD, c.c_int, c.c_int, c.c_int, c.c_int, HANDLE, HANDLE, HANDLE, HANDLE)
-        new_icon = bind(user, 'CreateIconFromResourceEx', HANDLE, c.c_char_p,
-                        DWORD, w.BOOL, DWORD, c.c_int, c.c_int, UINT)
+        self.new_icon = bind(user, 'CreateIconFromResourceEx', HANDLE, c.c_char_p,
+                             DWORD, w.BOOL, DWORD, c.c_int, c.c_int, UINT)
         register = bind(user, 'RegisterWindowMessageW', UINT, w.LPCWSTR)
         self.restart = register('TaskbarCreated')
         self.subclass = bind(user, 'SetWindowLongPtrW' if c.sizeof(HANDLE) == 8 else
@@ -63,11 +101,11 @@ class Tray:
         self.data = IconData()
         self.data.size = c.sizeof(IconData)
         self.data.window = create(0, 'STATIC', 'ServerByte', 0, 0, 0, 0, 0, None, None, None, None)
-        self.data.icon = new_icon(image, len(image), True, 0x30000, 32, 32, 0)
+        self.data.icon = self.make_icon(status_icon(COLORS['starting'])) or self.make_icon(image)
         self.data.id = 1
         self.data.flags = 7  # NIF_MESSAGE | NIF_ICON | NIF_TIP
         self.data.message = CALLBACK
-        self.data.tip = 'ServerByte • Left-click to show, right-click for menu'
+        self.data.tip = 'ServerByte • ' + MESSAGES['starting']
         if self.data.window and self.data.icon and self.restart:
             self.previous = self.subclass(self.data.window, -4, c.cast(self.proc, c.c_void_p).value)
         if not self.previous or not self.notify(ADD, self.data):
@@ -110,6 +148,26 @@ class Tray:
 
     def available(self):
         return self.notify(MODIFY, self.data) or self.notify(ADD, self.data)
+
+    def make_icon(self, bits):
+        return self.new_icon(bits, len(bits), True, 0x30000, 32, 32, 0)
+
+    def set_health(self, level):
+        replacement = self.make_icon(status_icon(COLORS[level]))
+        previous = self.data.icon
+        if replacement:
+            self.data.icon = replacement
+        self.data.tip = 'ServerByte • ' + MESSAGES[level]
+        visible = self.available()
+        if replacement and previous:
+            self.release(previous)
+        return visible
+
+    def balloon(self, message, *, warning=False):
+        notice = IconData(size=self.data.size, window=self.data.window, id=self.data.id,
+                          flags=0x10, title='ServerByte', info=message,
+                          info_flags=(2 if warning else 1) | 0x10 | 0x80)
+        self.notify(MODIFY, notice)  # NIF_INFO, quiet informational/warning balloon
 
     def close(self):
         if self.data.window:

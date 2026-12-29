@@ -8,6 +8,8 @@ import tkinter as tk
 from tkinter import messagebox
 
 import server
+import release_check
+import tray_health
 from windows_tray import Tray
 
 IMAGE = Path(__file__).resolve().parent / 'public' / 'serverbyte.png'
@@ -46,6 +48,9 @@ class Dashboard:
         self.stopping = False
         self.failed = False
         self.events = queue.SimpleQueue()
+        self.update_results = queue.SimpleQueue()
+        self.checking_updates = False
+        self.health = 'starting'
         self.image = tk.PhotoImage(file=str(IMAGE))
         root.iconphoto(True, self.image)
         self.logo = self.image.subsample(4)
@@ -94,6 +99,8 @@ class Dashboard:
         footer = row()
         self.hide_button = button(footer, 'Minimise to tray', self.hide)
         self.hide_button.pack(side='left')
+        self.update_button = button(footer, 'Check for updates', self.check_updates)
+        self.update_button.pack(side='left', padx=6)
         self.exit_button = button(footer, 'Exit ServerByte', self.exit)
         self.exit_button.pack(side='right')
         self.hint = label(row(), 'Click the tray icon to restore. Right-click for shortcuts. Closing keeps monitoring active.')
@@ -148,12 +155,67 @@ class Dashboard:
         if messagebox.askyesno('Exit ServerByte?', 'Stop this monitor and its dashboard?'):
             self.stopping = True
             self.status.configure(text='Stopping…')
+            self.set_health('stopping')
             threading.Thread(target=self.http.shutdown, daemon=True).start()
 
+    def check_updates(self):
+        if self.checking_updates or self.stopping:
+            return
+        self.checking_updates = True
+        self.update_button.configure(state='disabled', text='Checking…')
+        self.root.after(100, self.finish_update_check)
+
+        def worker():
+            try:
+                self.update_results.put((True, release_check.check()))
+            except (OSError, ValueError, RecursionError):
+                self.update_results.put((False, None))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def finish_update_check(self):
+        try:
+            success, latest = self.update_results.get_nowait()
+        except queue.Empty:
+            self.root.after(150, self.finish_update_check)
+            return
+        self.checking_updates = False
+        self.update_button.configure(state='normal', text='Check for updates')
+        if self.stopping:
+            return
+        self.show()
+        title = 'Check for updates'
+        if not success:
+            messagebox.showinfo(title, 'Could not verify the latest stable GitHub release.', parent=self.root)
+        elif not latest:
+            messagebox.showinfo(title, 'No newer stable release was found.', parent=self.root)
+        elif messagebox.askyesno(title, f'ServerByte {latest} is available. Open the release page?',
+                                  parent=self.root):
+            try:
+                os.startfile(release_check.RELEASE_PAGE)
+            except OSError:
+                messagebox.showerror(title, release_check.RELEASE_PAGE, parent=self.root)
+
+    def set_health(self, level):
+        if self.health == level:
+            return
+        message = tray_health.notification(self.health, level)
+        self.health = level
+        if self.tray:
+            if not self.tray.set_health(level):
+                self.lost_tray()
+            elif message:
+                self.tray.balloon(message, warning=level in tray_health.WARNINGS)
+
     def update_values(self):
-        if self.http and not self.stopping and self.root.state() == 'normal':
-            for widget, value in zip(self.values, readings(self.pet)):
-                widget.configure(text=value)
+        if self.http and not self.stopping:
+            level = tray_health.status(self.pet)
+            if level != self.health:
+                self.set_health(level)
+                self.status.configure(text=tray_health.MESSAGES[level] + '  •  ' + URL)
+            if self.root.state() == 'normal':
+                for widget, value in zip(self.values, readings(self.pet)):
+                    widget.configure(text=value)
         self.root.after(3000, self.update_values)
 
     def tick(self):
@@ -163,6 +225,8 @@ class Dashboard:
                 action = self.tray.menu()
             if action in ('monitor', 'settings'):
                 self.open(action)
+            elif action == 'updates':
+                self.check_updates()
             elif action == 'exit':
                 self.exit()
             elif action == 'show':
@@ -197,16 +261,18 @@ class Dashboard:
         self.root.after(250, self.tick)
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--tray', action='store_true')
-    parser.add_argument('--require-config', action='store_true', help='Always enforced in desktop mode')
-    parser.add_argument('--docker-warmup', type=int, default=0)
-    options = parser.parse_args()
+def main(*, start_hidden=None, warmup=0):
+    if start_hidden is None:
+        parser = argparse.ArgumentParser()
+        parser.add_argument('--tray', action='store_true')
+        parser.add_argument('--require-config', action='store_true', help='Always enforced in desktop mode')
+        parser.add_argument('--docker-warmup', type=int, default=0)
+        options = parser.parse_args()
+        start_hidden, warmup = options.tray, options.docker_warmup
     root = tk.Tk()
-    if options.tray:
+    if start_hidden:
         root.withdraw()
-    dashboard = Dashboard(root, start_hidden=options.tray, warmup=options.docker_warmup)
+    dashboard = Dashboard(root, start_hidden=start_hidden, warmup=warmup)
     try:
         root.mainloop()
     finally:

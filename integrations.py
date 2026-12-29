@@ -60,7 +60,7 @@ def validate_config(cfg):
     if not isinstance(cfg, dict) or any(not isinstance(cfg.get(group, {}), dict)
                                         for group in ('services', 'peers')):
         raise ValueError('Expected a configuration object with service and peer mappings')
-    for option in ('driveHealth', 'exportMcpHealth'):
+    for option in ('driveHealth', 'exportMcpHealth', 'processStats', 'cpuTemperature'):
         if type(cfg.get(option, False)) is not bool:
             raise ValueError(f'{option} must be a boolean')
     names = set()
@@ -117,10 +117,14 @@ def activity(kind, port, spec):
         sessions = json.loads(request(port, '/Sessions', {'X-Emby-Token': os.environ['JELLYFIN_API_KEY']}))
         playing = [s for s in sessions if s.get('NowPlayingItem') and not (s.get('PlayState') or {}).get('IsPaused')]
         values.update(streams=len(playing), transcoding=sum(bool(s.get('TranscodingInfo')) for s in playing))
+        rates = [(s.get('TranscodingInfo') or {}).get('Bitrate') for s in playing if s.get('TranscodingInfo')]
+        if rates and all(type(x) is int and 0 <= x < 10**12 for x in rates):
+            values['bitrateBps'] = sum(rates)
     if kind == 'immich' and os.getenv('IMMICH_API_KEY'):
         headers = {'x-api-key': os.environ['IMMICH_API_KEY']}
         stats = json.loads(request(port, '/api/server/statistics', headers))
-        values.update(assets=int(stats['photos']) + int(stats['videos']), storageBytes=int(stats['usage']))
+        photos, videos = _error_count(stats['photos']), _error_count(stats['videos'])
+        values.update(photos=photos, videos=videos, assets=photos + videos, storageBytes=_error_count(stats['usage']))
         if spec.get('jobsPath'):
             try:
                 jobs = json.loads(request(port, spec['jobsPath'], headers))
@@ -211,6 +215,13 @@ def check(spec):
             item['detail'] = 'Kopia export unavailable' if kind == 'kopia' else 'Syncthing unavailable'
             probe = protection.kopia if kind == 'kopia' else protection.syncthing
             item['ok'], item['detail'], item['activity'] = probe(spec)
+            return item
+        if kind == 'cloudflared':
+            item['detail'] = 'Local tunnel readiness unavailable'
+            ready, _ = http_check(port, '/ready', {'status': 200})
+            item.update(ok=ready, ms=round(1000 * (time.monotonic() - started)),
+                        detail='Tunnel connected' if ready else 'Tunnel not ready',
+                        activity={'tunnelReady': ready})
             return item
         if kind == 'minecraft':
             edition = spec.get('edition', 'unknown')

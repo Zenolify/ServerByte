@@ -4,7 +4,7 @@
 
 ServerByte is a private website that runs on your home server. Open it in a browser to see CPU and memory use, disk space, service health and outages.
 
-**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/review/serverbyte-tray.zip)** · [Setup help](docs/setup.md)
+**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/review/sb-five.zip)** · [Setup help](docs/setup.md)
 
 **First run** — use `Setup-ServerByte.cmd` to choose what to monitor. **Returning users** — use `Start-ServerByte.cmd` to open your saved configuration.
 
@@ -12,7 +12,7 @@ ServerByte is a private website that runs on your home server. Open it in a brow
 
 Use the Windows PC you want to monitor. You need a browser and **[Python 3.10 or newer](https://www.python.org/downloads/windows/)** with Tcl/Tk. If Python is already installed, try the wizard first. You can skip Docker, Git, cloud accounts and extra Python packages.
 
-1. **Extract the ZIP.** In File Explorer, right-click the downloaded ZIP and choose **Extract All**. Use a private folder you plan to keep. Open the extracted `ServerByte-review-serverbyte-tray` folder containing `Setup-ServerByte.cmd`.
+1. **Extract the ZIP.** In File Explorer, right-click the downloaded ZIP and choose **Extract All**. Use a private folder you plan to keep. Open the extracted `ServerByte-review-sb-five` folder containing `Setup-ServerByte.cmd`.
 2. **Double-click `Setup-ServerByte.cmd`.** Windows may hide the `.cmd` extension. Choose **Setup-ServerByte** on your first run.
 3. **Choose what to monitor.** Leave all boxes unchecked for CPU, RAM and drives only. To add apps, choose **Check this PC** and tick services you recognize. An open port is only a hint. Leave the sign-in option off for now.
 4. **Click Review changes → Save settings → Open desktop app.** New checks only observe. If you already have a configuration, the wizard keeps your existing checks and recovery permissions.
@@ -32,12 +32,15 @@ Double-click **[Start-ServerByte.cmd](Start-ServerByte.cmd)** next time. The lau
 
 **Using a phone or another computer?** [Set up private viewing](#access-your-server-information-remotely) first. The default local dashboard has full controls. Keep it on a trusted machine.
 
+See [guided private sign-in, authenticator codes and security history](docs/security5.md) and [Windows packaging and tray health](docs/windows5.md).
+
 ## What to look for
 
 | View | What you can do |
 | --- | --- |
+| **Dashboard** | [Personalise the server, layout and service cards](docs/dashboard.md). Check the health score and notifications. |
 | **Companion** | Check CPU, memory and storage at a glance. Name the companion, choose one of five scenes and unlock accessories. |
-| **Monitor** | Select **Live · 1 min** for a rolling minute of CPU, memory, storage use and network traffic. Compare 24 hours, 7 days or 30 days of readings. See service response times, observed outages, network traffic and optional Docker inventory. |
+| **Monitor** | Select **Live · 1 min** for a rolling minute of CPU, memory, storage use and network traffic. Compare 5 minutes, 15 minutes, 1 hour, 24 hours, 7 days or 30 days of readings. See service response times, observed outages, network traffic and optional Docker inventory. |
 | **Developer** | Review incidents and daily reports, download diagnostics or simulate an overload in an isolated diary queue. |
 
 Live graphs refresh every two seconds while visible. The first minute can be sparse because idle network samples are 15 seconds apart. Missing readings leave gaps. Service checks keep their configured intervals. Select a longer range to see availability.

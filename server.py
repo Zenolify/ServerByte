@@ -18,6 +18,7 @@ from time import monotonic
 from urllib.parse import urlsplit, urlunsplit, parse_qs
 
 import browser_sessions
+import browser_security
 import integrations
 from controller import recovery_controller
 from local_files import PUBLIC_DIRECTORY, checked_directory, open_regular
@@ -41,7 +42,7 @@ class FailedAuth:
         self.failures = 0
         self.expires = 0
 
-    def check(self, access, header):
+    def check(self, access, header, allowed=None):
         if not header:
             return None, 0
         with self.lock:
@@ -51,7 +52,8 @@ class FailedAuth:
             if self.failures >= self.limit:
                 return None, math.ceil(self.expires - now)
             role = access.role(header)
-            if role is None:
+            if role is None or (allowed is not None and not allowed(role)):
+                role = None
                 if self.failures == 0:
                     self.expires = now + self.window_seconds
                 self.failures += 1
@@ -66,6 +68,7 @@ class Access:
         if type(login) is not bool or (login and not enabled):
             raise ValueError('browserLogin requires privateAccess and a boolean flag')
         self.sessions = browser_sessions.Sessions() if login else None
+        self.activity = browser_security.SecurityActivity() if login else None
         self.host = cfg.get('privateHost')
         self.viewer = self.admin = None
         self.local_failures = FailedAuth()
@@ -74,6 +77,7 @@ class Access:
             raise ValueError('privateAccess must be a boolean')
         viewer = setting('VIEW_PASSWORD')
         admin = setting('ADMIN_PASSWORD')
+        self.totp = browser_security.Totp(cfg.get('browserTotp', False), login, admin is not None)
         if not enabled:
             if 'privateHost' in cfg or viewer is not None or admin is not None:
                 raise ValueError('Set privateAccess to true before configuring dashboard access')
@@ -199,12 +203,21 @@ class Handler(SimpleHTTPRequestHandler):
         except (KeyError, ValueError, RecursionError):
             return self.login_response(400)
         failures = self.access.private_failures if self.private else self.access.local_failures
-        role, retry = failures.check(self.access, 'Basic ' + encoded)
+        totp = self.access.totp
+
+        def allowed(role):
+            return (not self.private or role == 'viewer') and (
+                not totp.secrets or totp.verify(role, body.get('code'), self.pet.data_dir))
+
+        role, retry = failures.check(self.access, 'Basic ' + encoded, allowed)
         if retry:
+            self.access.activity.record('login-throttled', self.private)
             return self.login_response(429, retry=retry)
-        if not role or (self.private and role != 'viewer'):
+        if not role:
+            self.access.activity.record('login-denied', self.private)
             return self.login_response(401)
         token = self.access.sessions.issue(host, role, previous)
+        self.access.activity.record('login-accepted', self.private, role)
         return self.login_response(204, token=token)
 
     def parse_request(self):
@@ -234,6 +247,9 @@ class Handler(SimpleHTTPRequestHandler):
         if sessions:
             if self.command in ('GET', 'HEAD') and self.path in ('/login.html', '/login.js'):
                 return True
+            if self.command == 'GET' and self.path == '/api/login/options':
+                self.send_json({'totp': bool(self.access.totp.secrets)})
+                return False
             token = browser_sessions.read_token(self.headers.get_all('Cookie', []), private)
             if self.command == 'POST':
                 if origins != [expected]:
@@ -242,7 +258,9 @@ class Handler(SimpleHTTPRequestHandler):
                 if self.path == '/api/login':
                     return self.login(host, token)
                 if self.path == '/api/logout':
-                    sessions.lookup(host, token, revoke=True)
+                    role = sessions.lookup(host, token, revoke=True)
+                    if role:
+                        self.access.activity.record('logout', private, role)
                     return self.login_response(204, token='')
             role = sessions.lookup(host, token)
             if not role:
@@ -283,15 +301,15 @@ class Handler(SimpleHTTPRequestHandler):
         # Never request inventory or load the developer view for a viewer.
         state = self.pet.station.snapshot('monitor' if view == 'monitor' else 'pet')
         pet = self.pet.snapshot()
-        settings = {k: state['settings'][k] for k in ('name', 'theme', 'hat', 'cpu', 'ram', 'disk')}
+        settings = {k: state['settings'][k] for k in ('name', 'theme', 'hat', 'cpu', 'ram', 'disk', 'serverName', 'chassis')}
         services = {}
         for name, row in state['services'].items():
             incident = row['incident']
-            services[name] = {k: row[k] for k in ('ok', 'ms', 'detail', 'maintenance',
+            services[name] = {k: row[k] for k in ('kind', 'ok', 'ms', 'detail', 'maintenance',
                                                    'maintenanceWindow') if k in row}
             services[name]['activity'] = {k: v for k, v in row['activity'].items()
                                           if type(v) in (bool, int, float) and k in (
-                                              'streams', 'transcoding', 'assets', 'newAssets', 'storageBytes',
+                                              'photos', 'videos', 'bitrateBps', 'tunnelReady', 'streams', 'transcoding', 'assets', 'newAssets', 'storageBytes',
                                               'failedJobs', 'activeJobs', 'jobsUnavailable', 'lastSync',
                                               'syncFailures', 'certificateDays', 'spotifyConfigured', 'ageSeconds',
                                               'playersOnline', 'playersMax', 'lastBackup',
@@ -321,10 +339,14 @@ class Handler(SimpleHTTPRequestHandler):
                 if view in ('monitor', 'all'):
                     self.pet.station.request_inventory()
                 state = {**self.pet.snapshot(), **self.pet.station.snapshot(view)}
+                if view == 'monitor':
+                    state['localHardware'] = self.pet.station.insights.snapshot()
             if not state['vitals']['hostFresh'] and 'network' in state:
                 state['network'] = [None, None]
             if self.access.sessions:
                 state["browserLogin"] = True
+                if not self.viewer and view == "developer":
+                    state["securityEvents"] = self.access.activity.snapshot()
             self.send_json(state)
         elif path == '/api/summary':
             v = self.pet.current_vitals()
@@ -332,7 +354,9 @@ class Handler(SimpleHTTPRequestHandler):
                                 services=self.pet.station.healthy_count()))
         elif path == '/api/history':
             days = parse_qs(urlsplit(self.path).query).get('days', ['1'])[0]
-            if days == 'live':
+            if days in ('5m', '15m', '1h'):
+                self.send_json(self.pet.station.history(days))
+            elif days == 'live':
                 self.send_json(self.pet.station.live_history())
             elif days in ('1', '7', '30'):
                 self.send_json(self.pet.station.history(int(days)))
@@ -455,7 +479,7 @@ class DashboardServer(ThreadingHTTPServer):
         super().server_bind()
 
 
-def main(argv=None, *, ready=None):
+def main(argv=None, *, ready=None, browser_setup=None):
     parser = argparse.ArgumentParser(description='Run the ServerByte snow globe.')
     parser.add_argument('--host', default='127.0.0.1', choices=['127.0.0.1'])
     parser.add_argument('--port', type=int, default=8000)
@@ -469,7 +493,9 @@ def main(argv=None, *, ready=None):
         parser.error('--note-interval must be at least one second')
 
     config_requested = args.require_config or setting('CONFIG') is not None
-    cfg = integrations.config(require_file=config_requested)
+    cfg = integrations.config(require_file=config_requested or browser_setup is not None)
+    if browser_setup is not None:
+        cfg = browser_setup(cfg)
     access = Access(cfg)
     try:
         with recovery_controller(cfg):

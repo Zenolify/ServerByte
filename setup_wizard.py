@@ -105,8 +105,9 @@ def remove_setup(root):
 
 
 class Plan:
-    def __init__(self, root):
+    def __init__(self, root, *, executable=None):
         self.root = checked_directory(root)
+        self.executable = executable
         self.path = outside_public(setting('CONFIG', self.root / 'home.json'))
         self.data = outside_public(setting('DATA_DIR', self.root / '.data'), directory=True)
         public = (self.root / 'public').resolve()
@@ -166,10 +167,12 @@ class Plan:
         if self.original is None:
             raise ValueError('Save first')
         self.preview([])
-        regular_stat(self.root / 'server.py')
+        regular_stat(self.executable or self.root / 'server.py')
 
     def startup(self, *, desktop=False):
         self._ready()
+        if self.executable:
+            raise ValueError('Use the installed app startup instructions')
         if setting('CONFIG') is not None or setting('DATA_DIR') is not None:
             raise ValueError('Review custom paths with the standalone startup guide')
         executable = Path(sys.executable).with_name('pythonw.exe')
@@ -197,6 +200,8 @@ class Plan:
 
     def launch_desktop(self):
         self._ready()
+        if self.executable:
+            return subprocess.Popen([str(self.executable)], cwd=self.executable.parent)
         executable = Path(sys.executable).with_name('pythonw.exe')
         script = self.root / 'desktop.py'
         regular_stat(script)
@@ -213,10 +218,11 @@ class Plan:
 class Wizard:
     """Two-step Windows UI. Hardware checks run only on request."""
 
-    def __init__(self, window, root=ROOT):
+    def __init__(self, window, root=ROOT, *, executable=None):
         import tkinter as tk
         from tkinter import ttk, messagebox
         self.window, self.root = window, root
+        self.executable = executable
         self.tk, self.ttk, self.dialog = tk, ttk, messagebox
         window.title('ServerByte setup')
         window.resizable(False, False)
@@ -251,11 +257,14 @@ class Wizard:
     def show_choices(self):
         if not hasattr(self, 'plan'):
             try:
-                self.plan = Plan(self.root)
+                self.plan = Plan(self.root, executable=self.executable)
             except (OSError, ValueError):
                 self.page('Check your settings', 'Cannot safely load setup. Check the private JSON file, data folder, '
                           'access passwords and notification settings. No changes made.')
-                self.actions([('Retry', self.show_choices), ('Uninstall…', self.remove), ('Close', self.window.destroy)])
+                buttons = [('Retry', self.show_choices)]
+                if not self.executable:
+                    buttons.append(('Uninstall…', self.remove))
+                self.actions(buttons + [('Close', self.window.destroy)])
                 return
         self.page('1   Choose what to monitor', 'Host and drive monitoring is automatic. Select only services you '
                   'recognize. Existing settings and checks stay in place.')
@@ -285,12 +294,16 @@ class Wizard:
         self.refresh()
         self.note('An open port is a hint. Confirm the app before selecting it. Minecraft, HTTPS and Syncthing '
                   'presets only check TCP reachability.')
-        startup = ttk.Checkbutton(self.body, text='Prepare a tray app sign-in task for manual import', variable=self.start)
-        startup.grid(sticky='w')
-        if setting('CONFIG') is not None or setting('DATA_DIR') is not None:
-            startup.state(['disabled'])
-            self.note('For custom paths, use the Windows startup guide.')
-        self.actions([('Review changes', self.review), ('Uninstall…', self.remove), ('Cancel', self.window.destroy)])
+        buttons = [('Review changes', self.review)]
+        if not self.executable:
+            startup = ttk.Checkbutton(self.body, text='Prepare a tray app sign-in task for manual import',
+                                      variable=self.start)
+            startup.grid(sticky='w')
+            if setting('CONFIG') is not None or setting('DATA_DIR') is not None:
+                startup.state(['disabled'])
+                self.note('For custom paths, use the Windows startup guide.')
+            buttons.append(('Uninstall…', self.remove))
+        self.actions(buttons + [('Cancel', self.window.destroy)])
 
     def refresh(self):
         if self.results is None:
@@ -366,7 +379,8 @@ class Wizard:
             self.dialog.showerror('Cannot save', 'Check file permissions and available space. If the configuration '
                                   'changed, reopen setup. No dashboard was launched.')
             return
-        self.page('Settings saved', 'Start the dashboard here or use Start-ServerByte.cmd later. '
+        launcher = 'the ServerByte Start menu shortcut' if self.executable else 'Start-ServerByte.cmd'
+        self.page('Settings saved', f'Start the dashboard here or use {launcher} later. '
                   'Stop any previous copy first. Existing integrations will use the current environment.')
         if self.start.get():
             try:
@@ -382,14 +396,18 @@ class Wizard:
         address.insert(0, 'http://127.0.0.1:8000')
         address.configure(state='readonly')
         address.grid(sticky='w')
-        self.actions([('Open desktop app', self.launch_desktop), ('Console', self.launch),
-                      ('Finish', self.window.destroy)])
+        buttons = [('Open desktop app', self.launch_desktop)]
+        if not self.executable:
+            buttons.append(('Console', self.launch))
+        self.actions(buttons + [('Finish', self.window.destroy)])
 
     def launch_desktop(self):
         try:
             self.plan.launch_desktop()
         except (ValueError, OSError):
-            self.dialog.showerror('Cannot open desktop app', 'Check pythonw.exe, desktop.py and your saved settings.')
+            hint = 'Check the ServerByte installation and your saved settings.' if self.executable else (
+                'Check pythonw.exe, desktop.py and your saved settings.')
+            self.dialog.showerror('Cannot open desktop app', hint)
             return
         self.window.destroy()
 

@@ -3,6 +3,7 @@ import json
 from settings_env import setting
 import re
 import time
+from urllib.parse import urlsplit
 from pathlib import Path
 
 from local_files import read_bounded
@@ -15,8 +16,19 @@ def validate(spec):
     if not isinstance(spec, dict):
         raise ValueError('Expected a service configuration object')
     kind = spec.get('kind', 'http')
-    if kind not in ('kopia', 'syncthing', 'minecraft', 'tcp', 'heartbeat', 'http', 'immich', 'jellyfin', 'nextcloud', 'caddy', 'tinsel'):
+    if kind not in ('kopia', 'syncthing', 'minecraft', 'cloudflared', 'tcp', 'heartbeat', 'http', 'immich', 'jellyfin', 'nextcloud', 'caddy', 'tinsel'):
         raise ValueError('Unknown check kind')
+    if 'launchUrl' in spec:
+        link = spec['launchUrl']
+        if not isinstance(link, str) or len(link)>256 or not re.fullmatch(
+                r'(?:https://[a-zA-Z0-9][a-zA-Z0-9.-]*|http://(?:127\.0\.0\.1|localhost))'
+                r'(?::[1-9][0-9]{0,4})?(?:/[a-zA-Z0-9_./~-]*)?', link):
+            raise ValueError('Use an HTTPS or loopback launch link without credentials or query')
+        if not 1 <= (urlsplit(link).port or 443) <= 65535:
+            raise ValueError('Invalid launch link port')
+    if kind == 'cloudflared' and (spec.get('policy','observe') != 'observe' or
+            set(spec) - {'port','kind','policy','maintenance','dockerDependent'}):
+        raise ValueError('Use the local cloudflared readiness port only')
     if kind == 'minecraft':
         if spec.get('edition', 'unknown') not in ('java', 'bedrock', 'unknown'):
             raise ValueError('Choose java, bedrock or unknown')

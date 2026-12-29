@@ -1,5 +1,6 @@
 """Local monitor. Slow probes and outbound messages run outside the database lock."""
 from collections import deque
+import insights
 import copy
 import os
 import json
@@ -23,7 +24,7 @@ from local_files import checked_directory, regular_stat
 
 THEMES = ('winter', 'spring', 'summer', 'autumn', 'city')
 HATS = {'none': 0, 'scarf': 5, 'crown': 20, 'halo': 50}
-DEFAULTS = dict(name='Frost', theme='winter', hat='none', cpu=85, ram=90, disk=85, watts=0, tariff=0)
+DEFAULTS = dict(serverName='Home server', location='', hardware='', chassis='sff', name='Frost', theme='winter', hat='none', cpu=85, ram=90, disk=85, watts=0, tariff=0)
 DAY = 86400
 HOST_ALERTS = ('cpu', 'ram', 'disk')
 SMART_ALERT = ' drive failure predicted'
@@ -77,7 +78,8 @@ class Station:
             CREATE INDEX IF NOT EXISTS tc ON checks(t);
             CREATE INDEX IF NOT EXISTS te ON events(t);
         """)
-        self.settings = self.read('settings', DEFAULTS.copy())
+        self.settings = {**DEFAULTS, **self.read('settings', {})}
+        self.insights = insights.SystemStats(cfg, pet.data_dir)
         self.progress = self.read('progress', dict(xp=0, streak=0, rescues=0, last=0))
         self.incidents = self.read('incidents', {})
         # Keep the retry budget across restarts, but always require fresh evidence.
@@ -137,6 +139,12 @@ class Station:
             if not changes.keys() <= DEFAULTS.keys():
                 raise ValueError('Unknown setting')
             opts = {**self.settings, **changes}
+            for field in ('serverName', 'location', 'hardware'):
+                value = opts[field]
+                if not isinstance(value, str) or len(value) > 48 or not value.isprintable():
+                    raise ValueError('Use up to 48 printable characters per server label')
+            if not opts['serverName'].strip() or opts['chassis'] not in ('tower', 'sff'):
+                raise ValueError('Choose a server name and case')
             if not isinstance(opts['name'], str) or not 1 <= len(opts['name'].strip()) <= 24:
                 raise ValueError('Choose a name of 1–24 characters')
             if opts['theme'] not in THEMES or HATS.get(opts['hat'], float('inf')) > self.progress['xp']:
@@ -367,17 +375,20 @@ class Station:
             health_cache.write_health(self.pet.data_dir, health)
 
     def history(self, days):
-        if days not in (1, 7, 30):
+        if days not in (1, 7, 30, '5m', '15m', '1h'):
             raise ValueError('Invalid history range')
-        start = int(time.time()) - days * DAY
+        seconds, bucket = {'5m': (300, 1), '15m': (900, 1), '1h': (3600, 15),
+                           1: (DAY, 300), 7: (7*DAY, 2100), 30: (30*DAY, 9000)}[days]
+        start = int(time.time()) - seconds
         with self.lock:
             cached = self._history_cache.get(days)
             if cached and 0 <= start - cached[0] < 15:
                 return cached[1]
             points = self.db.execute("""SELECT min(t),avg(cpu),avg(ram),avg(disk),avg(rx),avg(tx)
                 FROM samples WHERE t>=? GROUP BY CAST(t/? AS INTEGER) ORDER BY min(t)""",
-                                     (start, days * 300)).fetchall()
-            result = dict(points=points, availability=self._availability(start))
+                                     (start, bucket)).fetchall()
+            result = dict(points=points, availability=self._availability(start),
+                          insights=insights.summary(self.db, start, seconds))
             self._history_cache[days] = (start, result)
             return result
 
@@ -399,6 +410,9 @@ class Station:
                                       maintenanceWindow=spec.get('maintenance'),
                                       eligible=self.eligible(name, time.time(), True),
                                       incident=self.incidents.get(name, {}))
+                services[name]['kind'] = spec.get('kind', 'http')
+                if 'launchUrl' in spec:
+                    services[name]['launchUrl'] = spec['launchUrl']
             data = dict(services=services, settings=self.settings, progress=self.progress,
                         alerts=self.alerts, unconfirmedAlerts=self.unconfirmed_alerts,
                         hats=HATS, system=platform.system(),
@@ -635,4 +649,5 @@ class Station:
                     self.request_recovery()
                 except sqlite3.Error:
                     pass  # _transaction marks failed samples unavailable for recovery.
+                self.insights.poll()
                 self.pet.stop.wait(15)

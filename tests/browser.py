@@ -6,6 +6,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import time
 
 from playwright.sync_api import sync_playwright, expect
 
@@ -19,7 +20,7 @@ def stale_host(route):
     route.fulfill(response=response, json=data)
 
 
-def monitor_fixture(route, second_drive):
+def monitor_fixture(route, second_drive, dashboard=False):
     response = route.fetch()
     data = response.json()
     data.update(system='Windows', drives={
@@ -31,14 +32,21 @@ def monitor_fixture(route, second_drive):
                                    incident={'outageSeconds': 150, 'lastOutageSeconds': 30}),
         'Media library': dict(ok=None, detail='Scheduled maintenance', maintenance=True,
                               maintenanceWindow='03:00-03:30', activity={}, incident={'outageSeconds': 45}),
-        'Game': dict(ok=True, detail='Java status', ms=7, incident={},
+        'Game': dict(ok=True, kind='minecraft', detail='Java status', ms=7, incident={},
                      activity=dict(version='1.21.4', playersOnline=0, playersMax=20)),
         'Game proxy': dict(ok=True, detail='Java status', ms=2, incident={}, activity={}),
         'Photos': dict(ok=False, detail='Kopia snapshot stale', incident={},
                        activity=dict(lastBackup=1700000000, backupAgeSeconds=90000)),
         'Peer': dict(ok=False, detail='Syncthing incomplete', incident={}, activity=dict(syncPercent=99.999)),
-        'Web service': dict(ok=True, detail='HTTP 200', ms=5, activity={}, incident={}),
+        'Web service': dict(ok=True, kind='http', detail='HTTP 200', ms=5, activity={}, incident={},
+                            launchUrl='http://127.0.0.1:8080/'),
     })
+    if dashboard:
+        data['settings'].update(serverName='Rack <img src=x>', location='Office', hardware='Fixture SFF',
+                                chassis='sff', cpu=80, ram=80, disk=80)
+        data['vitals'].update(hostFresh=True, cpuPercent=90, memoryPercent=30, diskPercent=35)
+        data.update(lastCheck=int(time.time()), persisted=True, alerts=['CPU limit reached'])
+        data['services']['Game']['launchUrl'] = 'javascript:alert(1)'
     route.fulfill(response=response, json=data)
 
 
@@ -59,6 +67,48 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.on('console', lambda msg: print(msg.text) if msg.type == 'error' else None)
         page.goto(url)
         expect(page.locator('.brand')).to_have_text('ServerByte')
+        expect(page.locator('#dashboard')).to_be_visible()
+        expect(page.locator('nav a[href="#dashboard"]')).to_have_attribute('aria-current', 'page')
+        expect(page.locator('#server-name')).to_have_text('Home server')
+        expect(page.locator('#pet')).to_be_hidden()
+        page.click('#layout')
+        page.get_by_role('button', name='Hide Services').click()
+        page.get_by_role('button', name='Narrow Resources').click()
+        page.get_by_role('button', name='Move up Resources').click()
+        page.get_by_role('button', name='Done').click()
+        page.reload()
+        expect(page.locator('[data-widget]').first).to_have_attribute('data-widget', 'resources')
+        expect(page.locator('[data-widget="resources"]')).to_have_attribute('data-wide', 'false')
+        expect(page.locator('[data-widget="services"]')).to_be_hidden()
+        page.click('#layout')
+        page.click('#reset-layout')
+        page.get_by_role('button', name='Done').click()
+        expect(page.locator('[data-widget="services"]')).to_be_visible()
+        def dashboard_data(route):
+            monitor_fixture(route, {}, dashboard=True)
+        page.route('**/api/state?view=pet', dashboard_data)
+        page.reload()
+        expect(page.locator('#server-name')).to_have_text('Rack <img src=x>')
+        expect(page.locator('#server-name img')).to_have_count(0)
+        expect(page.locator('#server-description')).to_have_text('Office · Fixture SFF')
+        expect(page.locator('#server-sff')).to_be_visible()
+        expect(page.locator('#server-tower')).to_be_hidden()
+        expect(page.locator('#health-score')).to_have_text('75/100')
+        expect(page.locator('#health-message')).to_contain_text('3 failed out of 6 completed checks')
+        game = page.locator('.service-card').filter(has=page.get_by_role('heading', name='Game', exact=True))
+        expect(game).to_contain_text('0/20 players')
+        expect(game.get_by_role('link')).to_have_count(0)
+        launch = page.locator('#dashboard-services').get_by_role('link', name='Open service')
+        expect(launch).to_have_attribute('href', 'http://127.0.0.1:8080/')
+        expect(launch).to_have_attribute('rel', 'noopener noreferrer')
+        page.click('#notifications')
+        expect(page.locator('#notification-panel')).to_be_visible()
+        expect(page.locator('#notification-list')).to_contain_text('CPU limit reached')
+        expect(page.locator('#notification-list')).to_contain_text('Backup <img src=x> check failed')
+        expect(page.locator('#notification-list img')).to_have_count(0)
+        page.locator('#notification-panel').get_by_role('button', name='Close').click()
+        page.unroute('**/api/state?view=pet', dashboard_data)
+        page.click('nav a[href="#pet"]')
         expect(page.locator('#greeting')).to_contain_text('Frost')
         page.click('#settings')
         expect(page.locator('#preferences')).to_be_visible()
@@ -66,6 +116,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.goto(url + '/#settings')
         expect(page.locator('#preferences')).to_be_visible()
         page.click('#cancel')
+        page.click('nav a[href="#pet"]')
         for theme in ('spring', 'summer', 'autumn', 'city', 'winter'):
             page.select_option('#theme', theme)
             expect(page.locator('body')).to_have_attribute('data-theme', theme)
@@ -118,6 +169,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.click('#poke')
         expect(page.locator('#pokes')).to_contain_text('1 pet')
         page.click('#edit')
+        page.fill('[name=serverName]', 'Home lab')
+        page.fill('[name=location]', 'Study')
+        page.select_option('[name=chassis]', 'tower')
         page.fill('[name=name]', 'Nimbus')
         page.fill('[name=watts]', '25')
         page.fill('[name=tariff]', '30')
@@ -129,9 +183,13 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.route('**/api/state?view=monitor', lambda route: monitor_fixture(route, second_drive))
         for width in (1440, 375):
             page.set_viewport_size({'width': width, 'height': 840})
-            for view in ('pet', 'monitor', 'developer'):
+            for view in ('dashboard', 'pet', 'monitor', 'developer'):
                 page.click(f'nav a[href="#{view}"]')
                 expect(page.locator('#' + view)).to_be_visible()
+                if view == 'dashboard':
+                    expect(page.locator('#server-name')).to_have_text('Home lab')
+                    expect(page.locator('#server-description')).to_contain_text('Study')
+                    expect(page.locator('#server-tower')).to_be_visible()
                 if view == 'monitor':
                     expect(page.locator('#charts svg')).to_have_count(4)
                     expect(page.locator('#cost')).to_contain_text('£1.26')
@@ -160,6 +218,10 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                     expect(page.locator('#checks')).to_contain_text('Last successful snapshot')
                     expect(page.locator('#checks')).to_contain_text('Restore unverified')
                     expect(page.locator('#checks')).to_contain_text('Syncthing incomplete · Peer <100%')
+                    for period in ('5m', '15m', '1h'):
+                        page.click(f'[data-days="{period}"]')
+                        expect(page.locator(f'#charts svg[aria-label$="over {period}"]')).to_have_count(4)
+                        expect(page.locator('#trend')).to_contain_text('Previous equal period')
                     page.click('[data-days="live"]')
                     expect(page.locator('#charts svg[aria-label*="last minute"]')).to_have_count(4)
                     expect(page.locator('#live-range')).to_be_visible()
@@ -198,7 +260,15 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             page.on('pageerror', lambda err: errors.append(str(err)))
             page.goto(url + '/#developer')
             expect(page.locator('#viewer')).to_be_visible()
-            expect(page.locator('#pet')).to_be_visible()
+            expect(page.locator('#dashboard')).to_be_visible()
+            expect(page.locator('#server-name')).to_have_text('Home server')
+            page.route('**/api/state?view=pet', dashboard_data)
+            page.reload()
+            expect(page.locator('#server-name')).to_have_text('Rack <img src=x>')
+            expect(page.locator('#server-description')).to_be_hidden()
+            expect(page.locator('#dashboard-services').get_by_role('link')).to_have_count(0)
+            page.unroute('**/api/state?view=pet', dashboard_data)
+            page.click('nav a[href="#pet"]')
             expect(page.locator('#greeting')).to_contain_text('Frost')
             for selector in ('#settings', '#poke', '#edit', '#theme', '#developer', 'nav a[href="#developer"]'):
                 expect(page.locator(selector)).to_be_hidden()

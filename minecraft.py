@@ -90,14 +90,29 @@ def _bedrock(port):
             raise ValueError
 
 
+        return bedrock_counts(pong[35:])
+
+
+def bedrock_counts(payload):
+    fields = payload.split(b';', 6)
+    if len(fields) < 6 or fields[0] != b'MCPE':
+        return {}
+    result = {}
+    if re.fullmatch(rb'[0-9]{1,3}(?:[.][0-9]{1,3}){1,2}', fields[3]):
+        result['version'] = fields[3].decode('ascii')
+    if all(re.fullmatch(rb'[0-9]{1,9}', x) for x in fields[4:6]):
+        result.update(playersOnline=int(fields[4]), playersMax=int(fields[5]))
+    return result
+
+
 def probe(port, edition):
     start = time.monotonic()
     if edition == 'java':
         activity, ms = _java(port)
         return 'Java status', activity, ms
     if edition == 'bedrock':
-        _bedrock(port)
-        detail = 'Bedrock UDP reachable only'
+        counts = _bedrock(port)
+        return 'Bedrock UDP status', counts, round((time.monotonic() - start) * 1000)
     else:
         with socket.create_connection((HOST, port), TIMEOUT):
             detail = 'TCP reachable only · Edition unverified'

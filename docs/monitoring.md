@@ -63,7 +63,7 @@ Off by default. Add **one** entry inside the existing `services` object in home.
 | Edition | Entry | What a pass establishes |
 | --- | --- | --- |
 | Java | `"Minecraft": {"kind":"minecraft","edition":"java","port":25565}` | The local listener returned a Java status response and echoed a ping. |
-| Bedrock | `"Minecraft": {"kind":"minecraft","edition":"bedrock","port":19132}` | The local UDP listener returned a matching RakNet pong. Reachability only. |
+| Bedrock | `"Minecraft": {"kind":"minecraft","edition":"bedrock","port":19132}` | The local UDP listener returned a matching RakNet pong. Numeric version and player counts appear when provided. |
 | Unknown | `"Minecraft": {"kind":"minecraft","port":25565}` | A TCP listener accepted the connection. Any application can pass. |
 
 If the edition is unknown, confirm the server software and transport before interpreting an outage. The default TCP check cannot test a UDP-only Bedrock server. Nothing is auto-detected. A successful check cannot verify a player can join, world health, performance under load or external connectivity.

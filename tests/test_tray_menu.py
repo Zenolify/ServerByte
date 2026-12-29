@@ -30,7 +30,7 @@ class TrayMenuTests(unittest.TestCase):
         self.tray.forward.assert_not_called()
 
     def test_selection_or_dismissal_and_cleanup(self):
-        for command, action in enumerate((None, 'show', 'monitor', 'settings', 'exit', None)):
+        for command, action in enumerate((None, 'show', 'monitor', 'settings', 'updates', 'exit', None)):
             with self.subTest(command=command):
                 self.native.reset_mock()
                 self.tray.track_menu.return_value = command
