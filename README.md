@@ -2,13 +2,15 @@
 
 # ServerByte
 
+[Windows 0.2.0 test checklist](docs/test-0.2.0.md)
+
 ServerByte is a private website that runs on your home server. Open it in a browser to see CPU and memory use, disk space, service health and outages.
 
 **[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/review/serverbyte-v2-6-9.zip)** · [Setup help](docs/setup.md)
 
 **First run** — use `Setup-ServerByte.cmd` to choose what to monitor. **Returning users** — use `Start-ServerByte.cmd` to open your saved configuration.
 
-**Review build** · The [standalone Windows installer recipe](docs/windows5.md) bundles Python and offers an optional, read-only boot service on loopback port 8010. The tray and setup wizard still use your own account and port 8000. Installing the service is separate from choosing sign-in startup.
+**Review build** · The [standalone Windows installer recipe](docs/windows5.md) bundles Python and offers an optional, read-only boot service on loopback port 8010. The desktop can reuse the boot monitor’s host readings while serving your own integrations on port 8000. The desktop also offers a mini widget and opt-in signed installer updates. Installing the service is separate from choosing sign-in startup.
 
 See [mobile installation, optional Web Push and monitoring intervals](docs/mobile-performance.md) and the [companion guide](docs/companion.md).
 
@@ -53,7 +55,7 @@ History builds while ServerByte runs, even with the browser closed. Gaps in moni
 
 ## Configure your checks
 
-Use the wizard to **add** common checks. To change ports, rename or remove checks, stop the dashboard and edit your private `home.json`. Restart to apply changes. Here is a complete example for a fresh installation.
+Use the wizard to **add** common checks, or open **Server settings and backups** on the local Dashboard. The [local admin guide](docs/local-admin.md) covers service editing, peer servers and backups. Edit advanced options in your private `home.json`. Reopen ServerByte to apply changes. Here is a complete example for a fresh installation.
 
 ```json
 {

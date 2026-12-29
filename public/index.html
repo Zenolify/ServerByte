@@ -5,14 +5,16 @@
 <title>ServerByte · Home server</title>
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/companion.css">
+<link rel="stylesheet" href="/dashboard.css">
 <meta name="theme-color" content="#172f40">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="/diagnostics.css">
+<link rel="stylesheet" href="/admin-tools.css">
 <link rel="stylesheet" href="/mobile.css">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <script defer src="/scene.js"></script><script defer src="/companion.js"></script><script defer src="/diagnostics.js"></script>
-<script defer src="/app.js"></script><script defer src="/mobile.js"></script>
+<script defer src="/admin-tools.js"></script><script defer src="/reports.js"></script><script defer src="/dashboard.js"></script><script defer src="/app.js"></script><script defer src="/mobile.js"></script>
 </head>
 <body>
 <header><div class="wrap bar">
@@ -43,7 +45,10 @@
 </article>
 <article data-widget="resources" data-wide="true"><div class="line"><h2>Resources</h2><a href="#monitor">Open monitor →</a></div><div id="dashboard-resources" class="dashboard-metrics"></div></article>
 <article data-widget="services" data-wide="true"><div class="line"><h2>Services</h2><a href="#monitor">Check history →</a></div><div id="dashboard-services" class="dashboard-services"><p>Waiting for service checks.</p></div></article>
+<article data-widget="peers" data-wide="true" data-admin hidden><div class="line"><h2>Multi-server overview</h2><a href="#monitor">Open monitor →</a></div><div id="dashboard-peers" class="peer-grid"></div><p id="dashboard-no-peers" hidden>No other servers configured.</p></article>
+<article data-widget="note" data-wide="false" hidden><h2>Personal note</h2><p id="dashboard-note"></p></article>
 </div>
+<section id="admin-tools" data-admin hidden></section>
 </section>
 <section id="pet" hidden>
 <div class="line title"><div><small id="eyebrow">HOME SERVER</small><h1 id="greeting">Meeting your companion…</h1></div>
@@ -129,7 +134,19 @@
 <footer>ServerByte <span id="system"></span> · Private home monitor</footer>
 </main>
 <dialog id="notification-panel" aria-labelledby="notification-title"><div class="line"><h2 id="notification-title">Notifications</h2><form method="dialog"><button>Close</button></form></div><div id="notification-list"><p>Waiting for readings.</p></div></dialog>
-<dialog id="layout-panel" aria-labelledby="layout-title"><div class="line"><h2 id="layout-title">Dashboard layout</h2><form method="dialog"><button>Done</button></form></div><p>Changes are saved in this browser.</p><div id="widget-controls"></div><button id="reset-layout">Reset layout</button></dialog>
+<dialog id="layout-panel" aria-labelledby="layout-title">
+<div class="line"><h2 id="layout-title">Edit dashboard</h2><form method="dialog"><button>Done</button></form></div>
+<p>Changes are saved in this browser.</p>
+<label class="dashboard-theme-control">Theme<select id="dashboard-theme"><option value="scene">Match companion scene</option><option value="glacier">Glacier</option><option value="forest">Forest</option><option value="violet">Violet</option><option value="midnight">Midnight</option></select></label>
+<h3>Widgets</h3>
+<p>Drag a handle or use the move buttons to reorder.</p>
+<div id="widget-controls"></div>
+<details class="dashboard-edit-details"><summary>Edit personal note</summary><label>Note text<textarea id="edit-dashboard-note" rows="3" maxlength="500"></textarea></label></details>
+<details class="dashboard-edit-details" id="dashboard-icon-settings" hidden><summary>Service icons</summary><div class="dashboard-icon-options">
+<label>Service<select id="dashboard-icon-service"></select></label><label>Icon<select id="dashboard-icon"><option value="auto">Automatic</option></select></label>
+</div></details>
+<button id="reset-layout">Reset layout</button>
+</dialog>
 <dialog id="preferences" data-admin><form id="prefs">
 <h2>Server settings</h2>
 <div class="pair">

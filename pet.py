@@ -231,7 +231,11 @@ def write_note(vitals):
 
 
 class Pet:
-    def __init__(self, data_dir):
+    def __init__(self, data_dir, *, boot_host=None):
+        self.boot_host = boot_host
+        self.using_boot_host = False
+        self.boot_sample_at = None
+        self.repeated_boot_sample = False
         data_dir = outside_public(data_dir, directory=True)
         data_dir.mkdir(parents=True, exist_ok=True)
         self.data_dir = checked_directory(data_dir)
@@ -288,6 +292,11 @@ class Pet:
     def current_vitals(self):
         with self.lock:
             return self._current_vitals()
+
+    def boot_snapshot(self):
+        with self.lock:
+            vitals = self._current_vitals()
+            return dict(vitals, sampleAt=self._host_sample_at)
 
     def start_demo(self):
         with self.lock:
@@ -376,10 +385,26 @@ class Pet:
     def _sample_host(self):
         try:
             previous_cpu = self.previous_cpu if self.host_fresh() else None
-            vitals, current_cpu = sample_vitals(self.data_dir, previous_cpu)
+            source = getattr(self, 'boot_host', None)
+            vitals = source() if source is not None else None
+            using_boot_host = vitals is not None
+            sample_at = None
+            if using_boot_host:
+                vitals = vitals.copy()
+                sample_at = vitals.pop('sampleAt', None)
+                # The desktop may store history on a different volume from the service.
+                disk = shutil.disk_usage(self.data_dir)
+                percent = round(100 * disk.used / disk.total)
+                vitals.update(diskFree=disk.free, diskTotal=disk.total, diskPercent=percent,
+                              mood=mood_for(vitals['cpuPercent'], percent))
+                current_cpu = None
+            else:
+                vitals, current_cpu = sample_vitals(self.data_dir, previous_cpu)
         except (OSError, ValueError, ZeroDivisionError):
             with self.lock:
                 self.vitals = UNAVAILABLE_VITALS.copy()
+                self.using_boot_host = False
+                self.boot_sample_at = None
                 self.previous_cpu = self._host_sample_at = None
                 self.recovery.update(None)
             return False
@@ -387,6 +412,9 @@ class Pet:
             if not self._host_fresh():
                 self.recovery.update(None)
             self.vitals = vitals
+            self.using_boot_host = using_boot_host
+            self.repeated_boot_sample = sample_at is not None and sample_at == self.boot_sample_at
+            self.boot_sample_at = sample_at
             self.previous_cpu = current_cpu
             self._host_sample_at = time.monotonic()
         return True
@@ -398,6 +426,8 @@ class Pet:
                 interval = min(interval * 2, HOST_SAMPLE_RETRY_MAX)
                 continue
             interval = 1
+            if self.repeated_boot_sample:
+                continue
             with self.lock:
                 vitals = self.vitals
                 transition = self.recovery.update(vitals['cpuPercent'])

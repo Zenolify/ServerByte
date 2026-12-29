@@ -296,12 +296,13 @@ class Handler(SimpleHTTPRequestHandler):
                 or (self.command == 'POST' and origins != [expected])
                 or (self.viewer and not subscription and (self.command not in ('GET', 'HEAD')
                                      or path not in ('/', '/index.html', '/app.js', '/style.css',
-                                                     '/manifest.webmanifest', '/sw.js', '/mobile.js', '/mobile.css',
+                                                     '/dashboard.js', '/dashboard.css', '/admin-tools.js', '/admin-tools.css',
+                                                     '/reports.js', '/manifest.webmanifest', '/sw.js', '/mobile.js', '/mobile.css',
                                                      '/companion.html', '/companion.js', '/companion.css',
                                                      '/diagnostics.js', '/diagnostics.css', '/apple-touch-icon.png',
                                                      '/icon-192.png', '/icon-512.png', '/api/push',
                                                      '/scene.js', '/serverbyte.png', '/favicon.ico',
-                                                     '/api/state', '/api/history', '/api/summary')))):
+                                                     '/api/state', '/api/history', '/api/summary', '/api/boot-host')))):
             self.send_error(403)
             return False
         return True
@@ -335,9 +336,39 @@ class Handler(SimpleHTTPRequestHandler):
                     persisted=state['persisted'], lastCheck=state['lastCheck'], network=state.get('network', []),
                     drives=state.get('drives', {}), containers={}, peers={}, docker='Unavailable')
 
+    def admin_request(self):
+        tools = getattr(self.server, 'admin_tools', None)
+        if self.service_mode or self.viewer or self.private or tools is None:
+            self.send_error(403)
+            return
+        from admin_tools import AdminError
+        try:
+            result = tools.snapshot() if self.command == 'GET' else tools.mutate(self.json_object())
+        except AdminError as error:
+            self.send_json({'error': str(error)}, error.status)
+        except (OSError, sqlite3.Error, TypeError, ValueError, KeyError, RecursionError):
+            self.send_json({'error': 'Unable to complete the request. Check the local files and try again.'}, 400)
+        else:
+            self.send_json(result)
+
+    def send_history(self, days):
+        result = self.pet.station.history(days)
+        if self.viewer and 'driveHistory' in result:
+            result = {key: value for key, value in result.items() if key != 'driveHistory'}
+        self.send_json(result)
+
     def do_GET(self):
         path = urlsplit(self.path).path
-        if path == '/api/state':
+        if path == '/api/boot-host':
+            if not self.service_mode:
+                self.send_error(404)
+                return
+            vitals = self.pet.boot_snapshot()
+            self.send_json({key: vitals[key] for key in (
+                'hostFresh', 'sampleAt', 'cpuPercent', 'memoryPercent', 'memoryTotal', 'uptimeSeconds', 'uptimeSource')})
+        elif path == '/api/admin-tools':
+            return self.admin_request()
+        elif path == '/api/state':
             view = parse_qs(urlsplit(self.path).query).get('view', ['all'])[0]
             if view == 'diagnostics':
                 view = 'developer'
@@ -347,6 +378,8 @@ class Handler(SimpleHTTPRequestHandler):
             if self.viewer:
                 state = self.viewer_state(view)
             else:
+                if view in ('dashboard', 'monitor', 'all') and self.pet.station.cfg.get('peers'):
+                    self.pet.station.request_peers()
                 if view in ('monitor', 'all'):
                     self.pet.station.request_inventory()
                 state = {**self.pet.snapshot(), **self.pet.station.snapshot(view)}
@@ -366,11 +399,11 @@ class Handler(SimpleHTTPRequestHandler):
         elif path == '/api/history':
             days = parse_qs(urlsplit(self.path).query).get('days', ['1'])[0]
             if days in ('5m', '15m', '1h'):
-                self.send_json(self.pet.station.history(days))
+                self.send_history(days)
             elif days == 'live':
                 self.send_json(self.pet.station.live_history())
             elif days in ('1', '7', '30'):
-                self.send_json(self.pet.station.history(int(days)))
+                self.send_history(int(days))
             else:
                 self.send_error(400)
         elif path == '/api/push':
@@ -400,6 +433,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == '/api/admin-tools':
+            return self.admin_request()
         if path == '/api/poke':
             self.send_json({'pokes': self.pet.poke()})
         elif path in ('/api/simulate', '/api/demo'):
@@ -505,7 +540,7 @@ class DashboardServer(ThreadingHTTPServer):
         super().server_bind()
 
 
-def main(argv=None, *, ready=None, browser_setup=None, service_mode=False, stop_event=None):
+def main(argv=None, *, ready=None, browser_setup=None, service_mode=False, stop_event=None, boot_host=None):
     parser = argparse.ArgumentParser(description='Run the ServerByte snow globe.')
     parser.add_argument('--host', default='127.0.0.1', choices=['127.0.0.1'])
     parser.add_argument('--port', type=int, default=8000)
@@ -534,21 +569,24 @@ def main(argv=None, *, ready=None, browser_setup=None, service_mode=False, stop_
             if service_mode:
                 serve(args, cfg, access, ready=ready, stop_event=stop_event)
             else:
-                serve(args, cfg, access, ready=ready)
+                serve(args, cfg, access, ready=ready, boot_host=boot_host)
     except BlockingIOError:
         parser.error('Another recovery controller is active. Stop it before starting this instance.')
     except sqlite3.Error:
         parser.error('Cannot open the monitor database. Check for another instance or storage errors.')
 
 
-def serve(args, cfg, access, *, ready=None, stop_event=None):
-    pet = Pet(Path(setting('DATA_DIR', ROOT / '.data')))
+def serve(args, cfg, access, *, ready=None, stop_event=None, boot_host=None):
+    pet = Pet(Path(setting('DATA_DIR', ROOT / '.data')), boot_host=boot_host)
     pet.station = Station(pet, cfg, docker_warmup=args.docker_warmup)
     service = stop_event is not None
     handler = partial(Handler, pet=pet, access=access, service_mode=service,
                       require_config=getattr(args, 'require_config', False))
     with DashboardServer((args.host, args.port), handler) as server:
         # ThreadingMixIn waits for non-daemon handlers when closing the service.
+        if not service:
+            from admin_tools import AdminTools
+            server.admin_tools = AdminTools(pet.station, port=server.server_port)
         server.daemon_threads = not service
         workers = [threading.Thread(target=pet.sample_loop, args=(pet.station.pulse,), daemon=True),
                    threading.Thread(target=pet.station.run, daemon=True)]

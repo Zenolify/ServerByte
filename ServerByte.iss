@@ -2,6 +2,8 @@
 AppId=Zenolify.ServerByte
 AppName=ServerByte
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}.0
+VersionInfoProductVersion={#AppVersion}
 DefaultDirName={commonpf64}\ServerByte
 UsePreviousAppDir=no
 DefaultGroupName=ServerByte

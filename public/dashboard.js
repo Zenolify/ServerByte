@@ -1,0 +1,213 @@
+const dashboardIcons = {
+  server: ['Server', 'M4 4h16v6H4zM4 14h16v6H4zM7 7h1m-1 10h1m4-10h5m-5 10h5'],
+  globe: ['Web', 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM2 12h20M12 2a16 16 0 0 1 0 20 16 16 0 0 1 0-20Z'],
+  photo: ['Photos', 'M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M16 8h.01'],
+  film: ['Media', 'M3 5h18v14H3zM10 9l5 3-5 3z'],
+  game: ['Games', 'M7 7h10a4 4 0 0 1 4 3l1 6a2 2 0 0 1-3 2l-3-3H8l-3 3a2 2 0 0 1-3-2l1-6a4 4 0 0 1 4-3ZM7 10v4m-2-2h4m7-1h.01m2 2h.01'],
+  cloud: ['Cloud', 'M7 18a5 5 0 0 1-1-10 6 6 0 0 1 11-1 5.5 5.5 0 0 1 0 11Z'],
+  archive: ['Backup', 'M4 8h16v12H4zM3 4h18v4H3zM10 12h4'],
+  sync: ['Sync', 'M4 9a8 8 0 0 1 14-3l2 3m0-5v5h-5M20 15A8 8 0 0 1 6 18l-2-3m0 5v-5h5'],
+  pulse: ['Heartbeat', 'M2 12h5l3-6 4 12 3-6h5'],
+  music: ['Music', 'M9 18V5l12-2v13M9 18a3 2 0 1 1-6 0 3 2 0 1 1 6 0ZM21 16a3 2 0 1 1-6 0 3 2 0 1 1 6 0Z'],
+}
+const defaultDashboardIcons = {
+  immich: 'photo', jellyfin: 'film', minecraft: 'game', nextcloud: 'cloud', caddy: 'globe',
+  cloudflared: 'cloud', kopia: 'archive', syncthing: 'sync', http: 'globe',
+  heartbeat: 'pulse', tinsel: 'music', 'tinsel-fm': 'music',
+}
+
+function initDashboardPersonalization({$, esc, update, toast}){
+  const layoutKey = 'serverbyte.dashboard.layout'
+  const appearanceKey = 'serverbyte.dashboard.appearance'
+  const widgets = {
+    overview: {title: 'Host overview'},
+    resources: {title: 'Resources'},
+    services: {title: 'Services'},
+    peers: {title: 'Multi-server overview', admin: true, optional: true},
+    note: {title: 'Personal note', optional: true},
+  }
+  const defaults = () => Object.entries(widgets).map(([id, widget]) => ({
+    id, visible: !widget.optional, wide: id !== 'note',
+  }))
+  function read(key){
+    try{return JSON.parse(localStorage.getItem(key))}
+    catch{return null}
+  }
+  function write(key, value){
+    try{localStorage.setItem(key, JSON.stringify(value))}
+    catch{toast('This browser could not save your dashboard changes.')}
+  }
+  function loadLayout(){
+    const saved = read(layoutKey)
+    if(!Array.isArray(saved))return defaults()
+    const layout = new Map()
+    for(const item of saved){
+      if(!Object.hasOwn(widgets, item?.id) || layout.has(item.id))continue
+      layout.set(item.id, {id: item.id, visible: item.visible !== false, wide: item.wide !== false})
+    }
+    for(const item of defaults())if(!layout.has(item.id))layout.set(item.id, item)
+    return [...layout.values()]
+  }
+  const themes = ['scene', 'glacier', 'forest', 'violet', 'midnight']
+  const savedAppearance = read(appearanceKey)
+  const appearance = {
+    theme: themes.includes(savedAppearance?.theme) ? savedAppearance.theme : 'scene',
+    note: typeof savedAppearance?.note==='string' ? savedAppearance.note.slice(0,500) : '',
+    icons: new Map(Object.entries(savedAppearance?.icons || {}).filter(([,icon]) => Object.hasOwn(dashboardIcons, icon))),
+  }
+  let layout = loadLayout()
+  let admin = false, source, dropTarget
+  const controls = $('widget-controls')
+  const articles = new Map([...$('dashboard-widgets').querySelectorAll('[data-widget]')].map(node => [node.dataset.widget,node]))
+
+  function renderAppearance(){
+    document.body.dataset.dashboardTheme = appearance.theme
+    $('dashboard-theme').value = appearance.theme
+    $('dashboard-note').textContent = appearance.note || 'Add text for this note in Edit layout.'
+    $('edit-dashboard-note').value = appearance.note
+  }
+  function saveAppearance(){
+    write(appearanceKey, {...appearance, icons: Object.fromEntries(appearance.icons)})
+  }
+  function renderLayout(){
+    const active = layout.filter(({id}) => admin || !widgets[id].admin)
+    for(const {id,visible,wide} of layout){
+      const article = articles.get(id)
+      article.hidden = !visible || (!admin && widgets[id].admin)
+      article.dataset.wide = String(wide)
+      $('dashboard-widgets').append(article)
+    }
+    $('dashboard-widgets').classList.toggle('all-hidden', active.every(widget => !widget.visible))
+    update('widget-controls',active.map(({id, visible, wide}, index) => {
+      const {title, optional} = widgets[id]
+      const button = (action, label, disabled = false) => '<button type="button" data-action="'+action+'" aria-label="'+label+' '+title+'"'+(disabled?' disabled':'')+'>'+label+'</button>'
+      return '<div class="widget-control" data-control="'+id+'"><div class="widget-control-heading">'+
+        '<span draggable="true" class="widget-grip" title="Drag to reorder" aria-hidden="true">⠿</span><div><b>'+title+'</b>'+
+        '<div class="sub">'+(visible?(wide?'Full width':'Half width'):'Hidden')+'</div></div></div><div class="tools">'+
+        button('visible', visible?(optional?'Remove':'Hide'):(optional?'Add':'Show'))+
+        button('wide', wide?'Narrow':'Widen', !visible)+
+        button('up','Move up',index===0)+button('down','Move down',index===active.length-1)+'</div></div>'
+    }).join(''))
+  }
+  function saveLayout(){
+    write(layoutKey,layout)
+    renderLayout()
+  }
+  function reorder(item, target, after){
+    if(!item || !target || item===target)return
+    const index = layout.findIndex(widget => widget.id===item)
+    const [widget] = layout.splice(index,1)
+    const to = layout.findIndex(other => other.id===target)
+    layout.splice(to+Number(after),0,widget)
+  }
+  controls.onclick = event => {
+    const button = event.target.closest('button[data-action]')
+    if(!button)return
+    const {action} = button.dataset
+    const group = button.closest('[data-control]')
+    const {control: id} = group.dataset
+    const widget = layout.find(widget => widget.id===id)
+    if(action==='visible')widget.visible = !widget.visible
+    if(action==='wide')widget.wide = !widget.wide
+    if(action==='up')reorder(id,group.previousElementSibling?.dataset.control,false)
+    if(action==='down')reorder(id,group.nextElementSibling?.dataset.control,true)
+    saveLayout()
+    const updated = controls.querySelector('[data-control="'+id+'"]')
+    const same = updated.querySelector('[data-action="'+action+'"]:not(:disabled)')
+    const focusTarget = same || updated.querySelector('button')
+    focusTarget.focus()
+  }
+  function clearDrag(){
+    dropTarget?.classList.remove('drop-before','drop-after')
+    controls.querySelector('.drag-source')?.classList.remove('drag-source')
+    dropTarget = source = null
+  }
+  controls.ondragstart = event => {
+    const grip = event.target.closest('.widget-grip')
+    if(!grip)return
+    const group = grip.closest('[data-control]')
+    source = group.dataset.control
+    group.classList.add('drag-source')
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain',source)
+  }
+  function dropsAfter(event, group){
+    const rect = group.getBoundingClientRect()
+    return event.clientY>rect.top+rect.height/2
+  }
+  controls.ondragover = event => {
+    const group = event.target.closest('[data-control]')
+    if(!source || !group)return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    dropTarget?.classList.remove('drop-before','drop-after')
+    dropTarget = group
+    if(group.dataset.control!==source)group.classList.add(dropsAfter(event,group)?'drop-after':'drop-before')
+  }
+  controls.ondrop = event => {
+    const group = event.target.closest('[data-control]')
+    if(!source || !group)return
+    event.preventDefault()
+    reorder(source,group.dataset.control,dropsAfter(event,group))
+    clearDrag()
+    saveLayout()
+  }
+  controls.ondragend = clearDrag
+  $('layout').onclick = () => $('layout-panel').showModal()
+  $('reset-layout').onclick = () => {
+    layout = defaults()
+    saveLayout()
+  }
+  $('dashboard-theme').onchange = event => {
+    appearance.theme = event.target.value
+    renderAppearance()
+    saveAppearance()
+  }
+  $('edit-dashboard-note').oninput = event => {
+    appearance.note = event.target.value
+    $('dashboard-note').textContent = appearance.note || 'Add text for this note in Edit layout.'
+    saveAppearance()
+  }
+  const servicePicker = $('dashboard-icon-service')
+  const iconPicker = $('dashboard-icon')
+  iconPicker.innerHTML += Object.entries(dashboardIcons).map(([id,[name]]) => '<option value="'+id+'">'+name+'</option>').join('')
+  function syncIconPicker(){
+    iconPicker.disabled = !servicePicker.options.length
+    iconPicker.value = appearance.icons.get(servicePicker.value) || 'auto'
+  }
+  servicePicker.onchange = syncIconPicker
+  function syncServices(services){
+    const selected = servicePicker.value
+    update('dashboard-icon-service',services.map(([name]) => '<option value="'+esc(name)+'">'+esc(name)+'</option>').join(''))
+    if(services.some(([name]) => name===selected))servicePicker.value = selected
+    servicePicker.disabled = !services.length
+    $('dashboard-icon-settings').hidden = !services.length
+    syncIconPicker()
+  }
+  function icon(name, kind){
+    const id = appearance.icons.get(name) || (Object.hasOwn(defaultDashboardIcons,kind)?defaultDashboardIcons[kind]:'server')
+    return '<span class="service-icon" data-icon="'+id+'" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="'+dashboardIcons[id][1]+'"/></svg></span>'
+  }
+
+  renderAppearance()
+  renderLayout()
+  return {
+    setAccess(isAdmin){
+      if(admin===isAdmin)return
+      admin = isAdmin
+      if(!admin)update('dashboard-peers','')
+      renderLayout()
+    },
+    syncServices,
+    icon,
+    onIconChange(refresh){
+      iconPicker.onchange = () => {
+        const name = servicePicker.value
+        if(iconPicker.value==='auto')appearance.icons.delete(name)
+        else if(Object.hasOwn(dashboardIcons,iconPicker.value))appearance.icons.set(name,iconPicker.value)
+        saveAppearance()
+        refresh()
+      }
+    },
+  }
+}

@@ -12,6 +12,8 @@ from local_files import checked_directory, outside_public
 from settings_env import setting
 from setup_wizard import Wizard
 import windows_service
+from windows_host import BootHost
+from windows_updates import Updates
 
 
 def state_directory(local_appdata):
@@ -48,6 +50,7 @@ def main():
     mode.add_argument('--service-dashboard', action='store_true')
     mode.add_argument('--setup', action='store_true')
     parser.add_argument('--tray', action='store_true')
+    parser.add_argument('--mini', action='store_true')
     parser.add_argument('--docker-warmup', type=int, default=0)
     options = parser.parse_args()
     if options.windows_service:
@@ -75,7 +78,12 @@ def main():
         os.environ['SERVERBYTE_CONFIG'] = str(config)
     if setting('DATA_DIR') is None:
         os.environ['SERVERBYTE_DATA_DIR'] = str(data)
-    desktop.main(start_hidden=options.tray, warmup=options.docker_warmup)
+    try:
+        boot_host = BootHost()
+    except (OSError, AttributeError):
+        boot_host = None
+    desktop.main(start_hidden=options.tray, warmup=options.docker_warmup, mini=options.mini,
+                 boot_host=boot_host, updater=Updates(root, Path(sys.executable)))
     return 0
 
 

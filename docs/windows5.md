@@ -11,7 +11,15 @@ The tray icon summarizes cached telemetry. Its tooltip gives the status in words
 
 Windows can show a notification when the aggregate state changes to a warning or outage, or returns directly to normal. Notification text is generic to protect service names and telemetry on the lock screen. Windows notification settings and Do Not Disturb determine delivery. Use the local dashboard to see details.
 
-**Check for updates** contacts GitHub only when selected. It compares the build's project version with the latest stable release tag. Open the release page if you want to inspect the release. The check only reads metadata and can be unavailable when no stable release is published, a proxy is required, or GitHub is unreachable.
+**Check for updates** is a manual metadata check. It compares the build's project version with the latest stable release tag. Open the release page if you want to inspect the release. The check only reads metadata and can be unavailable when no stable release is published, a proxy is required, or GitHub is unreachable.
+
+### Mini widget and signed installer updates
+
+Open **Mini widget** in the desktop window for a compact always-on-top panel showing cached CPU, memory, data disk usage and service checks. Use its close button or Escape to dismiss it. Add `--mini` to an installed or portable desktop launch to open it automatically.
+
+In a signed installation, open **Installer updates** and enable automatic checking and downloading if desired. This is off by default. The desktop checks GitHub for a stable release about once a day while monitoring. Downloaded installers are stored in your private ServerByte updates folder. The update must have a matching GitHub SHA-256 digest, a valid Windows Authenticode signature and a signed file version matching the release. It must use the same signing certificate as your installed app. Both releases need published signed installer assets with version resources and GitHub digests. Certificate changes require a manually obtained trusted installer before automatic staging can resume. Unsigned test builds only support the manual metadata check.
+
+ServerByte stages the installer for your running release before offering a newer version, so the previous release stays available for rollback after the upgrade. If that installer cannot be verified or downloaded, staging stops. Select **Install** or **Roll back to** and confirm to open the corresponding installer. Windows may ask for administrator approval. The desktop closes after the installer opens. Relaunch ServerByte when the wizard finishes. Rollback changes the installed program version and keeps your settings and monitoring data. Use the installer task choices to review boot monitoring and shortcuts before applying changes.
 
 ## Build a standalone Windows installer
 
@@ -28,7 +36,7 @@ The installer writes program files under `%ProgramFiles%\ServerByte` and require
 
 ### Optional boot service
 
-Select **Monitor this PC at boot** during installation if you want host monitoring before sign-in and after sign-out. Windows starts **ServerByte Boot Monitor** automatically under LocalService with its own restricted service identity. From Start, open **ServerByte Boot Monitor** or visit [127.0.0.1:8010](http://127.0.0.1:8010). Anyone signed in to the PC can view aggregate host history there. The service uses read-only loopback access and a fixed host-only configuration. Its history is stored separately in `%ProgramFiles%\ServerByte\service-data`, with write access for the service identity and administrators. Desktop settings, integrations and credentials apply to the interactive app at port 8000.
+Select **Monitor this PC at boot** during installation if you want host monitoring before sign-in and after sign-out. Windows starts **ServerByte Boot Monitor** automatically under LocalService with its own restricted service identity. From Start, open **ServerByte Boot Monitor** or visit [127.0.0.1:8010](http://127.0.0.1:8010). Anyone signed in to the PC can view aggregate host history there. The service uses read-only loopback access and a fixed host-only configuration. Its history is stored separately in `%ProgramFiles%\ServerByte\service-data`, with write access for the service identity and administrators. The desktop at port 8000 uses the boot service's CPU, memory and uptime readings when the service is running and the connection belongs to its Windows service process. If the boot monitor stops or is unreachable, the desktop returns to local sampling. Allow up to a minute for the desktop to recognize a restarted boot service. The desktop still monitors its own data volume, peripherals, network intervals and configured integrations, and keeps its own history and credentials. Exiting the desktop leaves the boot service running.
 
 Use Windows **Services** as an administrator to stop or start the boot monitor. Clear the boot option when running the installer again to remove service registration while keeping its history. If the service cannot start, check for another listener on port 8010 and consult the Service Control Manager entries in Windows **Event Viewer → Windows Logs → System**.
 
@@ -57,3 +65,9 @@ CI creates unsigned test builds. A checksum can establish a match with the build
 For a privately controlled signing build, provide Build-Windows.ps1 with both `-SigningThumbprint` and `-TimestampUrl`. Use the thumbprint of a publicly trusted code-signing certificate available to SignTool through the current user's Personal store and the certificate issuer's RFC 3161 URL. Use the Windows SDK's SignTool on PATH or supply `-SignTool`. Keep the private key on the signing machine or its managed key provider. Never put credentials or a private key in the repository.
 
 The build signs and verifies ServerByte.exe before packaging and the installer before checksumming. Verification failure stops the build. The certificate thumbprint selects the signer. File and timestamp digests use SHA-256. The unsigned CI workflow and its prepare_release.py manifest are for unsigned artifacts only. Keep signed builds separate. Do not distribute build output from a failed run.
+
+### Unified monitor and update checks
+
+With both the boot monitor and desktop running on a disposable Windows system, compare fresh CPU and memory readings and check that the desktop identifies the boot source. Stop the boot service, check that the desktop falls back to local readings and keeps checking fixture integrations, then start the service and verify desktop reuse resumes. Point desktop data to a second volume and verify both windows still show their own data disk. Open and close the mini widget while the main window is in the tray.
+
+Use a trusted test signing certificate and two signed fixture-release installers to exercise the opt-in download, explicit confirmation, cancellation, install, relaunch and rollback flows. Verify the updater rejects a changed digest, an unsigned file, a different certificate and a mismatched file version. Confirm the update and rollback leave both histories, the private settings and the chosen boot service mode available.

@@ -74,6 +74,11 @@ def validate_config(cfg):
                 raise ValueError('Invalid label')
             if group == 'services':
                 checks.validate(spec)
+                if 'restartAt' in spec and (
+                        spec.get('policy') != 'auto' or not spec.get('container')
+                        or not spec.get('maintenance')
+                        or spec['restartAt'] != spec['maintenance'][:5]):
+                    raise ValueError('A scheduled restart requires an auto container and the maintenance start time')
                 if spec.get('kind') == 'nextcloud' and spec.get('syncStatusFile'):
                     absolute_local_path(spec['syncStatusFile'])
                 if spec.get('kind') in ('heartbeat', 'kopia'):

@@ -146,12 +146,12 @@ class AccessTests(unittest.TestCase):
                 for marker in (b'secret-', b'private-'):
                     self.assertNotIn(marker, body)
             inventory.assert_not_called()
-        restricted = ('/api/event-history', '/api/config-validation', '/api/report', '/api/diagnostics', '/api/diagnostic-report', '/developer/')
+        restricted = ('/api/admin-tools', '/api/event-history', '/api/config-validation', '/api/report', '/api/diagnostics', '/api/diagnostic-report', '/developer/')
         for method in ('GET', 'HEAD'):
             for route in restricted:
                 with self.subTest(method=method, route=route):
                     self.assertEqual(self.request(method, route, auth=auth)[0], 403)
-        for route in ('/api/push', '/api/poke', '/api/demo', '/api/simulate', '/api/settings', '/api/ask', '/api/recover'):
+        for route in ('/api/admin-tools', '/api/push', '/api/poke', '/api/demo', '/api/simulate', '/api/settings', '/api/ask', '/api/recover'):
             with self.subTest(route=route):
                 self.assertEqual(self.request('POST', route, auth=auth, origin=self.origin, payload={})[0], 403)
         self.assertEqual(self.pet.snapshot()['pokes'], 0)

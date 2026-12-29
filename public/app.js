@@ -89,75 +89,10 @@ function driveRow(letter,drive){
   const used=drive.total>0?tag(pct(100*(drive.total-drive.free)/drive.total)+' used',drive.failurePredicted?'bad':''):''
   return row(letter,info.join(' · '),used)
 }
-const widgets = [
-  ['overview', 'Host overview'],
-  ['resources', 'Resources'],
-  ['services', 'Services'],
-]
-const widgetDefaults = () => widgets.map(([id]) => ({id, visible: true, wide: true}))
-function loadWidgets(){
-  const defaults = widgetDefaults()
-  try {
-    const saved = JSON.parse(localStorage.getItem('serverbyte.dashboard.layout'))
-    if(!Array.isArray(saved))return defaults
-    const seen = new Set()
-    const result = []
-    for(const item of saved){
-      if(!defaults.some(({id}) => id === item?.id) || seen.has(item.id))continue
-      seen.add(item.id)
-      result.push({id: item.id, visible: item.visible !== false, wide: item.wide !== false})
-    }
-    return result.concat(defaults.filter(({id}) => !seen.has(id)))
-  } catch {
-    return defaults
-  }
-}
-let widgetLayout = loadWidgets()
-function renderLayout(){
-  widgetLayout.forEach(({id, visible, wide}) => {
-    const widget = $('dashboard-widgets').querySelector('[data-widget="'+id+'"]')
-    widget.hidden = !visible
-    widget.dataset.wide = String(wide)
-    $('dashboard-widgets').append(widget)
-  })
-  const controls = widgetLayout.map(({id, visible, wide}, index) => {
-    const title = widgets.find(([key]) => key === id)[1]
-    const button = (action, label, disabled = false) => '<button type="button" data-action="'+action+'" aria-label="'+label+' '+title+'"'+(disabled?' disabled':'')+'>'+label+'</button>'
-    return '<div class="row" data-control="'+id+'"><div><b>'+title+'</b><div class="sub">'+(wide?'Full width':'Half width')+'</div></div><div class="tools">'+
-      button('visible', visible?'Hide':'Show')+button('wide', wide?'Narrow':'Widen')+
-      button('up', 'Move up', index===0)+button('down', 'Move down', index===widgetLayout.length-1)+'</div></div>'
-  })
-  update('widget-controls', controls.join(''))
-  $('dashboard-widgets').classList.toggle('all-hidden', widgetLayout.every(widget => !widget.visible))
-}
-function saveLayout(){
-  try {localStorage.setItem('serverbyte.dashboard.layout', JSON.stringify(widgetLayout))}
-  catch {toast('This browser could not save the layout.')}
-  renderLayout()
-}
-$('layout').onclick = () => $('layout-panel').showModal()
-$('widget-controls').onclick = event => {
-  const action = event.target.dataset.action
-  if(!action)return
-  const id = event.target.closest('[data-control]').dataset.control
-  const index = widgetLayout.findIndex(widget => widget.id === id)
-  const widget = widgetLayout[index]
-  if(action==='visible')widget.visible = !widget.visible
-  if(action==='wide')widget.wide = !widget.wide
-  if(action==='up' || action==='down'){
-    widgetLayout.splice(index, 1)
-    widgetLayout.splice(index+(action==='up'?-1:1), 0, widget)
-  }
-  saveLayout()
-  const group = $('widget-controls').querySelector('[data-control="'+id+'"]')
-  const same = group.querySelector('[data-action="'+action+'"]:not(:disabled)')
-  const focusTarget = same || group.querySelector('button')
-  focusTarget.focus()
-}
-$('reset-layout').onclick = () => {
-  widgetLayout = widgetDefaults()
-  saveLayout()
-}
+const dashboardStyle = initDashboardPersonalization({$, esc, update, toast})
+dashboardStyle.onIconChange(() => {
+  if(state)renderShortcuts(Object.entries(state.services),state.readOnly)
+})
 $('notifications').onclick = () => $('notification-panel').showModal()
 function renderNotifications(warnings){
   $('notification-count').hidden = warnings.length === 0
@@ -182,13 +117,13 @@ function loadPins(){
   return new Set()
 }
 let pins=loadPins()
-function launchLink(url, readOnly, label='Open service'){
+function launchLink(url, readOnly, label='Open service', icon=''){
   if(readOnly || typeof url!=='string')return ''
   try {
     const target = new URL(url)
     if(state?.browserLogin && target.hostname===location.hostname && target.origin!==location.origin)return ''
     if(!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.search || target.hash)return ''
-    return '<a class="button" href="'+esc(target.href)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+' ↗</a>'
+    return '<a class="button" href="'+esc(target.href)+'" target="_blank" rel="noopener noreferrer">'+icon+esc(label)+' ↗</a>'
   } catch {
     return ''
   }
@@ -202,7 +137,7 @@ function renderShortcuts(services, readOnly){
   const byName=new Map(services)
   const links=[]
   if(!readOnly)for(const name of pins){
-    const link=launchLink(byName.get(name)?.launchUrl,readOnly,name)
+    const link=launchLink(byName.get(name)?.launchUrl,readOnly,name,dashboardStyle.icon(name,byName.get(name)?.kind))
     if(link)links.push('<div class="pinned-service">'+link+pinButton(name)+'</div>')
   }
   update('quick-links',links.join(''))
@@ -241,7 +176,7 @@ function serviceCard(name, item, readOnly){
   }
   const chips = [...(Object.hasOwn(stats, item.kind)?stats[item.kind]:[]), item.ms==null?'':item.ms+' ms'].filter(Boolean)
   const label = Object.hasOwn(serviceNames, item.kind)?serviceNames[item.kind]:'Service check'
-  return '<div class="service-card"><div class="line"><h3>'+esc(name)+'</h3>'+serviceStatus(item)+'</div><small>'+label+'</small>'+
+  return '<div class="service-card"><div class="line"><h3>'+dashboardStyle.icon(name,item.kind)+esc(name)+'</h3>'+serviceStatus(item)+'</div><small>'+label+'</small>'+
     (chips.length?'<div class="service-activity">'+chips.map(chip => tag(chip)).join('')+'</div>':'')+
     '<p>'+esc(serviceDetails(item))+'</p>'+(link?'<div class="service-links">'+link+pinButton(name)+'</div>':'')+'</div>'
 }
@@ -280,6 +215,23 @@ function dashboard(s, services, stale){
       '<div class="track" aria-hidden="true"><i style="width:'+(measured?Math.max(0,Math.min(value,100)):0)+'%"></i></div>'+
       '<div class="sub">'+esc(sub)+(measured && value>=limit?' · At alert limit':'')+'</div></div>'
   }).join(''))
+  dashboardStyle.syncServices(services)
+  if(!s.readOnly){
+    const peers = Object.entries(s.peers || {})
+    const metric = (label,value) => '<div><dt>'+label+'</dt><dd>'+pct(Number.isFinite(value)?value:null)+'</dd></div>'
+    const hostReadable = v.hostFresh!==false
+    const local = {cpu:hostReadable?v.cpuPercent:null, ram:hostReadable?v.memoryPercent:null,
+      disk:hostReadable?v.diskPercent:null, services:stale || (services.length && !observed.length)?null:observed.length-failed}
+    const peerCard = (name, info, here = false) =>
+      '<div class="peer-card"><div class="line"><h3>'+esc(name)+'</h3>'+
+      (here?tag('This server'):tag(info?'Reporting':'Unavailable',info?'good':''))+'</div>'+
+      (info?'<dl class="peer-metrics">'+
+        metric('CPU',info.cpu)+metric('Memory',info.ram)+metric('Disk',info.disk)+
+        '<div><dt>Online checks</dt><dd>'+esc(Number.isFinite(info.services)?info.services:'—')+'</dd></div></dl>':'')+'</div>'
+    update('dashboard-peers',peerCard(o.serverName || 'Home server',local,true)+
+      peers.map(([name,info]) => peerCard(name,info)).join(''))
+    $('dashboard-no-peers').hidden = peers.length>0
+  }
   renderShortcuts(services,s.readOnly)
 }
 function render(){
@@ -335,6 +287,7 @@ function render(){
       $('docker').textContent=s.docker
       update('containers',containerRows.map(([n,i])=>row(n,[i.status,i.cpu&&'CPU '+i.cpu,i.memory&&'RAM '+i.memory,i.network&&'Net '+i.network].filter(Boolean).join(' · '),tag(i.state,i.state==='running'?'good':''))).join(''))
       update('peers',peerRows.map(([n,i])=>row(n,i?'CPU '+pct(i.cpu)+' · RAM '+pct(i.ram)+' · Disk '+pct(i.disk)+' · '+i.services+' online':'Unavailable')).join(''))
+      if(lastReport)window.showUsageReport(lastReport,o,days)
       const kwh=o.watts*168/1000
       $('cost').textContent=o.watts&&o.tariff?kwh.toFixed(2)+' kWh · £'+(kwh*o.tariff/100).toFixed(2)+' per week at '+o.watts+' W and '+o.tariff+'p/kWh.':'Enter average power and your tariff for a weekly estimate.'
     }
@@ -365,12 +318,15 @@ function renderTrends(data){
     row('Previous equal period','CPU · Memory · Storage',comparison(data.previous))+
     row('Estimated time to full','Data volume · up to 7 days of hourly observations',data.daysLeft==null?'No sustained growth or insufficient history':data.daysLeft+' days'))
 }
+let lastReport=null
 async function charts(){
   clearTimeout(chartTimer)
   activeChart?.abort()
   if(document.hidden || page!=='monitor')return
   const controller=activeChart=new AbortController()
   const selected=days, live=selected==='live'
+  window.showUsageReport(null)
+  lastReport=null
   $('live-range').hidden=!live
   $('history-availability').hidden=live
   $('trend-panel').hidden=live
@@ -414,6 +370,8 @@ async function charts(){
   }).join('')
   if(live)return
   renderTrends(h.insights)
+  lastReport=h
+  window.showUsageReport(h,state?.settings,selected)
   update('availability',Object.entries(h.availability).map(([name,r])=>row(name,r.count+' checks · '+(r.latency==null?'No response':r.latency+' ms average'),tag(r.percent+'%',r.percent===100?'good':''))).join('')||'<p>Waiting for checks…</p>')
 }
 async function refresh(){
@@ -427,6 +385,8 @@ async function refresh(){
     const next=await api('state?view='+view,null,controller.signal)
     if(id!==requestId)return
     document.body.dataset.access=next.readOnly?'viewer':'admin'
+    dashboardStyle.setAccess(!next.readOnly)
+    window.serverByteAdminTools?.setEnabled(!next.readOnly)
     $('logout').hidden=!next.browserLogin
     $('viewer').hidden=!next.readOnly
     if(next.readOnly && $('preferences').open)$('preferences').close()
@@ -554,6 +514,5 @@ $('logout').onclick=async()=>{
 }
 window.onhashchange=navigate
 document.addEventListener('visibilitychange',syncView)
-renderLayout()
 initDiagnostics()
 navigate()

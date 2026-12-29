@@ -2,7 +2,13 @@
 
 Open **Settings** as a local administrator. Give the server a name, choose a small desktop or tower illustration and enter optional location and hardware labels. For example, use “Media PC”, “Study” and “OptiPlex 3040 SFF · Core i3 · 12 GB”. Avoid identifying addresses. Viewers see the server name and case style only. Labels are manual. ServerByte does not look up your IP location or upload a photo.
 
-**Edit layout** moves, hides and resizes the overview, resources and services panels. This browser stores only layout choices. Reset restores the original order. **Notifications** gathers current warnings and failed checks. The score subtracts ten for each resource over its threshold and up to thirty for failed checks. It is a summary, not a guarantee. Check warnings individually, especially when services are paused or have no evidence.
+**Edit layout** moves, hides and resizes dashboard widgets. Drag a handle beside a widget name or use **Move up** and **Move down**. **Reset layout** restores the original widgets, order and sizes. You can choose a dashboard theme or match the companion scene.
+
+Add **Personal note** for a short reminder and enter its text under **Edit personal note**. The note, layout, theme and chosen service icons are stored in this browser. Anyone who uses the same browser profile can see the note. Under **Service icons**, choose an icon for a service or select **Automatic**. The icon appears on its dashboard card and pinned shortcut.
+
+Administrators can add **Multi-server overview** to see CPU, memory, disk and online checks for the local host and configured peers. Unreachable peers are marked **Unavailable**. The widget uses the same cached peer summaries as Monitor.
+
+**Notifications** gathers current warnings and failed checks. The score subtracts ten for each resource over its threshold and up to thirty for failed checks. It is a summary, not a guarantee. Check warnings individually, especially when services are paused or have no evidence.
 
 ## Local services
 
