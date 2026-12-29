@@ -402,8 +402,9 @@ class Station:
             points = self.db.execute("""SELECT min(t),avg(cpu),avg(ram),avg(disk),avg(rx),avg(tx)
                 FROM samples WHERE t>=? GROUP BY CAST(t/? AS INTEGER) ORDER BY min(t)""",
                                      (start, bucket)).fetchall()
-            result = dict(points=points, availability=self._availability(start),
-                          insights=insights.summary(self.db, start, seconds))
+            max_gap = max(45, self.cfg.get('serviceIntervalSeconds', 15) * 1.5)
+            result = dict(points=points, availability=self._availability(start), maxGap=max_gap,
+                          insights=insights.summary(self.db, start, seconds, max_gap))
             self._history_cache[days] = (start, result)
             return result
 
@@ -435,6 +436,9 @@ class Station:
             if view in ('all', 'pet'):
                 self._watch_until = time.monotonic() + 10
                 data['network'] = self.network
+                data['hotDrive'] = any(type(t) in (float, int) and t >= 60
+                                       for drive in self.drives.values()
+                                       if (t := drive.get('temperatureC')) is not None)
             if view in ('all', 'monitor'):
                 data.update(drives=self.drives, docker=self.docker, containers=self.containers, peers=self.peers)
             if view in ('all', 'developer'):

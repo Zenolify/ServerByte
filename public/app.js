@@ -362,7 +362,7 @@ async function charts(){
       for(const p of h.points){
         if(p[j]==null){prev=null;continue}
         const x=4+392*(p[0]-start)/(end-start),y=114-108*p[j]/max
-        d+=(prev===null || p[0]-prev>(live?4.5:short?45:selected*490)?'M':'L')+x+' '+y+' '
+        d+=(prev===null || p[0]-prev>(live?4.5:short?(h.maxGap||45):selected*490)?'M':'L')+x+' '+y+' '
         prev=p[0]
         dots+='<circle cx="'+x+'" cy="'+y+'" r="2" fill="'+color+'"><title>'+date(p[0])+' · '+format(p[j])+'</title></circle>'
       }

@@ -50,10 +50,11 @@
     const response = await fetch('/api/push',{cache:'no-store'})
     if (!response.ok) return
     const {key} = await response.json()
-    if (!key) return
     const manager = registration.pushManager
     let subscription = await manager.getSubscription()
+    if (!key && !subscription) return
     function label() {
+      push.hidden = !key && !subscription
       push.textContent = subscription ? 'Disable notifications' : 'Enable notifications'
     }
     label()
@@ -64,9 +65,11 @@
       let current
       try {
         current = subscription || await manager.subscribe({userVisibleOnly:true,applicationServerKey:key})
-        const result = await fetch('/api/push',{method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({endpoint:current.endpoint,subscribe:enable})})
-        if (!result.ok || !(await result.json()).ok) throw Error()
+        if (key) {
+          const result = await fetch('/api/push',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({endpoint:current.endpoint,subscribe:enable})})
+          if (!result.ok || !(await result.json()).ok) throw Error()
+        }
         if (!enable) await current.unsubscribe()
         subscription = enable ? current : null
         status.textContent = enable ? 'Health notifications enabled.' : 'Notifications disabled.'

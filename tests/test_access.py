@@ -110,7 +110,10 @@ class AccessTests(unittest.TestCase):
     def test_viewer_limits_cover_query_views_diagnostics_and_all_mutations(self):
         self.start({'privateAccess': True})
         auth = basic('viewer', VIEW)
-        for route in ('/', '/app.js', '/api/state?view=pet', '/api/state?view=monitor',
+        for route in ('/', '/app.js', '/diagnostics.js', '/diagnostics.css', '/companion.js',
+                      '/companion.css', '/companion.html', '/mobile.js', '/mobile.css', '/sw.js',
+                      '/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png',
+                      '/api/state?view=pet', '/api/state?view=monitor',
                       '/api/history?days=1', '/api/history?days=live', '/api/summary'):
             with self.subTest(route=route):
                 status, _, body = self.request('GET', route, auth=auth)
@@ -128,7 +131,7 @@ class AccessTests(unittest.TestCase):
         self.pet.notes.append({'text': 'secret-diary'})
         with patch.object(station, 'request_inventory') as inventory:
             previous_watch = station._watch_until
-            for view in ('dashboard', 'developer', 'all', '%64eveloper', 'monitor', 'pet'):
+            for view in ('dashboard', 'developer', 'diagnostics', 'all', '%64eveloper', 'monitor', 'pet'):
                 status, _, body = self.request('GET', '/api/state?view=' + view, auth=auth)
                 self.assertEqual(status, 200)
                 data = json.loads(body)
@@ -143,12 +146,12 @@ class AccessTests(unittest.TestCase):
                 for marker in (b'secret-', b'private-'):
                     self.assertNotIn(marker, body)
             inventory.assert_not_called()
-        restricted = ('/api/report', '/api/diagnostics', '/api/diagnostic-report', '/developer/')
+        restricted = ('/api/event-history', '/api/config-validation', '/api/report', '/api/diagnostics', '/api/diagnostic-report', '/developer/')
         for method in ('GET', 'HEAD'):
             for route in restricted:
                 with self.subTest(method=method, route=route):
                     self.assertEqual(self.request(method, route, auth=auth)[0], 403)
-        for route in ('/api/poke', '/api/demo', '/api/simulate', '/api/settings', '/api/ask', '/api/recover'):
+        for route in ('/api/push', '/api/poke', '/api/demo', '/api/simulate', '/api/settings', '/api/ask', '/api/recover'):
             with self.subTest(route=route):
                 self.assertEqual(self.request('POST', route, auth=auth, origin=self.origin, payload={})[0], 403)
         self.assertEqual(self.pet.snapshot()['pokes'], 0)

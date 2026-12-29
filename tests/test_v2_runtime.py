@@ -68,7 +68,21 @@ class RuntimeTests(unittest.TestCase):
                 thread.join(4)
             self.assertFalse(thread.is_alive())
             self.assertTrue(self.pet.stop.is_set())
-            self.pet.station.db.close()
+            with self.assertRaises(server.sqlite3.ProgrammingError):
+                self.pet.station.db.execute('SELECT 1')
+            self.monitor({})  # immediate reopen must acquire the exclusive lock
+
+    def test_minute_cadence_preserves_network_coverage(self):
+        station = self.monitor({'serviceIntervalSeconds': 60})
+        now = int(time.time())
+        with station.db:
+            station.db.executemany('INSERT INTO samples VALUES (?,10,20,30,2,3,123)',
+                                   [(now-i*60,) for i in range(6)])
+        with patch('station.time.time', return_value=now):
+            chart = station.history('5m')
+        self.assertEqual(chart['insights']['covered'], 300)
+        self.assertEqual(chart['insights']['received'], 600)
+        self.assertGreaterEqual(chart['maxGap'], 60)
 
     def test_limits_and_retention_preserve_state(self):
         for key, lo, hi in [('serviceIntervalSeconds',10,60), ('networkIntervalSeconds',5,60),

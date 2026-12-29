@@ -21,7 +21,7 @@ For an authenticator code, also add `"browserTotp": true`. For each enabled acco
 
 Missing or malformed factors, a shared factor, or a factor configured outside browser login stop startup. Every new session requires the password and code. The monitor accepts a one-step clock difference. The last accepted time step for each role stays in `browser-auth.sqlite3` inside the private data folder. Keep this file to preserve replay protection through restarts. A clock set backward or a future code accepted during skew can require waiting for a newer time step. Use synchronized clocks and a local data directory. A replay storage error denies login. Backup copies of the data directory can contain older replay counters. Allow current codes to expire before restoring a copy and accepting logins.
 
-**Developer** shows up to 64 recent browser sign-in activity entries to the authenticated local admin. Entries contain the time, action, local or private scope, and account role when authentication succeeded. Security activity clears on restart. An existing authenticated browser session lasts up to 30 minutes. If you lose a factor, a trusted local operator can rotate its environment secret and restart. There are no recovery codes or public enrollment routes.
+**Diagnostics → Logs** shows up to 64 recent browser sign-in activity entries to the authenticated local admin. Entries contain the time, action, local or private scope, and account role when authentication succeeded. Security activity clears on restart. An existing authenticated browser session lasts up to 30 minutes. If you lose a factor, a trusted local operator can rotate its environment secret and restart. There are no recovery codes or public enrollment routes.
 
 ## Verify an existing private hostname
 

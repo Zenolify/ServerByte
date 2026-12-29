@@ -267,7 +267,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.login_response(204, token='')
             role = sessions.lookup(host, token)
             if not role:
-                if self.command == 'GET' and urlsplit(self.path).path in ('/', '/index.html', '/developer/'):
+                if self.command == 'GET' and urlsplit(self.path).path in ('/', '/index.html', '/developer/', '/companion.html'):
                     return self.login_response(303)
                 return self.login_response(401)
             retry = 0
@@ -330,7 +330,7 @@ class Handler(SimpleHTTPRequestHandler):
                                            if k in incident}
         return dict(readOnly=True, vitals=pet['vitals'], pokes=pet['pokes'], notes=[],
                     recovery={'resting': pet['recovery']['resting']}, services=services, settings=settings,
-                    progress=state['progress'], system=state['system'], alerts=state['alerts'],
+                    hotDrive=state.get('hotDrive', False), progress=state['progress'], system=state['system'], alerts=state['alerts'],
                     unconfirmedAlerts=state['unconfirmedAlerts'],
                     persisted=state['persisted'], lastCheck=state['lastCheck'], network=state.get('network', []),
                     drives=state.get('drives', {}), containers={}, peers={}, docker='Unavailable')
@@ -548,9 +548,14 @@ def serve(args, cfg, access, *, ready=None, stop_event=None):
     handler = partial(Handler, pet=pet, access=access, service_mode=service,
                       require_config=getattr(args, 'require_config', False))
     with DashboardServer((args.host, args.port), handler) as server:
-        threading.Thread(target=pet.sample_loop, args=(pet.station.pulse,), daemon=True).start()
-        for target in ((pet.station.run,) if service else (pet.station.run, pet.station.background)):
-            threading.Thread(target=target, daemon=True).start()
+        # ThreadingMixIn waits for non-daemon handlers when closing the service.
+        server.daemon_threads = not service
+        workers = [threading.Thread(target=pet.sample_loop, args=(pet.station.pulse,), daemon=True),
+                   threading.Thread(target=pet.station.run, daemon=True)]
+        if not service:
+            workers.append(threading.Thread(target=pet.station.background, daemon=True))
+        for worker in workers:
+            worker.start()
         if not service:
             threading.Thread(target=pet.note_loop, args=(args.note_interval,), daemon=True).start()
         if not service and pet.trigger.key:
@@ -569,6 +574,11 @@ def serve(args, cfg, access, *, ready=None, stop_event=None):
             pass
         finally:
             pet.stop.set()
+            if service:
+                for worker in workers:
+                    worker.join()
+                server.server_close()
+                pet.station.db.close()
 
 
 if __name__ == '__main__':

@@ -9,13 +9,13 @@ from itertools import islice
 DAY = 86400
 
 
-def summary(db, start, seconds):
+def summary(db, start, seconds, max_gap=45):
     # Integrate sampled B/s only across adjacent observations. Outages are gaps.
     rows = db.execute("""WITH ticks AS (
         SELECT t,rx,tx,t-lag(t) OVER (ORDER BY t) AS dt FROM samples WHERE t BETWEEN ? AND ?)
         SELECT sum(rx*dt),sum(tx*dt),sum(dt) FROM ticks
-        WHERE dt BETWEEN 1 AND 45 AND rx IS NOT NULL AND tx IS NOT NULL""",
-                      (start, start+seconds)).fetchone()
+        WHERE dt BETWEEN 1 AND ? AND rx IS NOT NULL AND tx IS NOT NULL""",
+                      (start, start+seconds, max_gap)).fetchone()
     result = dict(received=rows[0], sent=rows[1], covered=rows[2] or 0, daysLeft=None)
     # Comparison uses equal elapsed ranges and discloses sparse coverage.
     for key, t in [('current', start), ('previous', start-seconds)]:

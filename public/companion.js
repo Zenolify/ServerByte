@@ -15,6 +15,11 @@ function createCompanionReaction() {
       celebrationUntil=0
       return ['warn','Waiting for host readings']
     }
+    if(state.hotDrive && state.lastCheck && Math.abs(now/1000-state.lastCheck)<90){
+      recovering=true
+      celebrationUntil=0
+      return ['hot','High drive temperature · 60°C or above']
+    }
     if(state.recovery.resting){
       recovering=true
       celebrationUntil=0
@@ -146,7 +151,13 @@ function mountFloatingCompanion(view) {
     scene.destroy()
     doc.removeEventListener('visibilitychange',visibility)
     view.removeEventListener('storage',applyMotion)
+    view.removeEventListener('offline',disconnect)
   }
+  function disconnect(){
+    request?.abort()
+    show(null,'warn','ServerByte is unreachable.')
+  }
+  view.addEventListener('offline',disconnect)
   doc.addEventListener('visibilitychange',visibility)
   view.addEventListener('storage',applyMotion)
   view.addEventListener('pagehide',dispose,{once:true})
@@ -158,6 +169,7 @@ function installCompanionControls(scene, notify){
   const motion=document.querySelector('#companion-motion')
   const floating=document.querySelector('#float-companion')
   let pip, compact, opening=false, preferPopup=false
+  window.addEventListener('serverbyte:disconnected',()=>pip?.close())
   motion.value=companionMotion.read()
   scene.motion(motion.value)
   motion.addEventListener('change',()=>{
