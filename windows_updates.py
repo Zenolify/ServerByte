@@ -96,6 +96,21 @@ def verify_digest(path, size, expected):
             raise ValueError('Cached installer integrity check failed')
 
 
+def check_test_build(path, expected, current):
+    """Check a local test build against the independent Actions run summary."""
+    match = INSTALLER.fullmatch(path.name)
+    if not match or not re.fullmatch(r'[a-fA-F0-9]{64}', expected):
+        raise ValueError('Expected the original installer filename and SHA-256')
+    version = release_check.version(match[1])
+    if version < (0, 3, 1) or label(version) == current:
+        raise ValueError('Choose a different protocol-compatible build')
+    size = regular_stat(path).st_size
+    if not 0 < size <= LIMIT:
+        raise ValueError('Invalid installer size')
+    verify_digest(path, size, expected.lower())
+    return label(version)
+
+
 def signature(path):
     """Use Windows' built-in Authenticode policy and signed version resource."""
     regular_stat(path)
@@ -329,7 +344,13 @@ class Updates:
             if self._status['channel'] != channel:
                 raise ValueError('Update channel changed during the check')
             replace_private(self.last_check, f'{int(time.time())}\n'.encode())
-        data = release_check.latest_metadata(channel)
+        try:
+            data = release_check.latest_metadata(channel)
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            self._progress(channel, 'unpublished', progress, 'No release accessible.', latest='', notes='')
+            return None
         latest = release_check.version(data['tag_name'])
         notes = data.get('body')
         details = dict(latest=label(latest), notes=notes[:NOTES_LIMIT] if isinstance(notes, str) else '')

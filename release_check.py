@@ -85,7 +85,7 @@ def latest_metadata(channel):
         if latest is None or candidate > version(latest['tag_name']):
             latest = data
     if latest is None:
-        raise ValueError('No published release')
+        raise HTTPError(RELEASES_API, 404, 'No published release', {}, None)
     return latest
 
 

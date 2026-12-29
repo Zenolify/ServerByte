@@ -7,19 +7,20 @@ import queue
 import subprocess
 import threading
 import tkinter as tk
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import server
 import release_check
 import tray_health
 from windows_tray import Tray
 from windows_widget import MiniWidget
-from windows_updates import label as version_label
+from windows_updates import check_test_build, label as version_label
 
 IMAGE = Path(__file__).resolve().parent / 'public' / 'serverbyte.png'
 URL = 'http://127.0.0.1:8000/'
 UPDATE_ERRORS = (OSError, ValueError, RecursionError, HTTPException, subprocess.SubprocessError)
 UPDATE_STATUS = {
+    'unpublished': 'No release is accessible. For test builds, use the GitHub Actions artifact below.',
     'unchecked': 'Check for release information.',
     'checking': 'Checking release information…',
     'up-to-date': 'This installation is up to date on the selected channel.',
@@ -288,23 +289,23 @@ class Dashboard:
         ttk.Separator(window).pack(fill='x', pady=4)
 
         ttk.Label(window, wraplength=500, justify='left',
-                  text='For an unsigned release, enter its version to back up your private data and stop ServerByte. '
-                       'Verify the GitHub Actions build and SHA-256 first. Open the installer yourself. Windows will '
+                  text='For unsigned test builds, select the extracted installer and paste the SHA-256 from the Actions run summary. '
+                       'Open the installer yourself after backup. Windows will '
                        'ask for elevation. Keep the backup private.').pack(anchor='w', pady=(4, 6))
         manual = ttk.Frame(window)
         manual.pack(fill='x')
-        self.manual_button = ttk.Button(manual, text='Back up and exit for manual upgrade',
+        self.manual_button = ttk.Button(manual, text='Verify test build and back up',
                                         command=self.manual_upgrade)
         self.manual_button.pack(side='left', padx=(0, 8))
-        ttk.Button(manual, text='Open official releases', command=self.open_releases).pack(side='left')
+        ttk.Button(manual, text='Open GitHub Actions', command=self.open_builds).pack(side='left')
         self.refresh_updates()
 
-    def open_releases(self):
-        url = release_check.RELEASE_PAGE.removesuffix('/latest')
+    def open_builds(self):
+        url = 'https://github.com/Zenolify/ServerByte/actions/workflows/windows-installer.yml'
         try:
             os.startfile(url)
         except OSError:
-            messagebox.showerror('Open official releases', url, parent=self.updates_window)
+            messagebox.showerror('Open GitHub Actions', url, parent=self.updates_window)
 
     def refresh_updates(self):
         window = self.updates_window
@@ -407,23 +408,25 @@ class Dashboard:
         if self.stopping or not self.http or self.updating:
             return
         window = self.updates_window
-        target = simpledialog.askstring(
-            'Back up for manual upgrade', 'Enter the release version you intend to install (X.Y.Z).',
-            parent=window)
-        if target is None:
+        chosen = filedialog.askopenfilename(parent=window, title='Select the extracted test installer',
+                                             filetypes=[('ServerByte installer', 'ServerByte-*-Windows.exe')])
+        if not chosen:
+            return
+        expected = simpledialog.askstring('Verify test build',
+            'Paste the installer SHA-256 from the trusted GitHub Actions run summary.', parent=window)
+        if expected is None:
             return
         try:
-            if (version_label(release_check.version(target)) != target
-                    or release_check.version(target) < (0, 3, 1)
-                    or target == self.updater.status()['current']):
-                raise ValueError('Expected X.Y.Z')
-        except ValueError:
-            messagebox.showerror('Invalid version', 'Choose a different build from 0.3.1 onwards, such as 0.3.2.', parent=window)
+            target = check_test_build(Path(chosen), expected.strip(), self.updater.status()['current'])
+        except (ValueError, OSError):
+            messagebox.showerror('Build check failed',
+                'Check the original filename, SHA-256 and version. Select a different build from 0.3.1 onwards.',
+                parent=window)
             return
         approved = messagebox.askyesno(
             'Back up and exit for manual upgrade?',
-            f'ServerByte will stop monitoring and create a private backup before you install {target}. '
-            'Wait for the backup confirmation, then verify the GitHub build and SHA-256 before opening setup. '
+            f'The checksum matches. Publisher identity is unverified. Back up and stop for {target}? '
+            'Wait for the backup confirmation, then open the same file yourself if you trust its source. '
             'Windows will ask for elevation. Keep the backup private because it may contain credentials.',
             parent=window)
         if approved and not self.stopping and self.http and not self.updating:

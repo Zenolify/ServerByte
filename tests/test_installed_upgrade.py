@@ -133,3 +133,18 @@ class InstalledUpgradeTests(unittest.TestCase):
         self.app.channel_preference.write_bytes(b'bad')
         self.assertEqual(InstalledUpdates(self.root, self.app.executable,
                                           self.config, self.data).channel(), 'stable')
+
+    def test_no_published_release_keeps_manual_path_available(self):
+        from urllib.error import HTTPError
+        with patch('release_check.metadata', side_effect=HTTPError('fixture', 404, '', {}, None)):
+            self.assertIsNone(self.app.check(manual=True))
+        self.assertEqual(self.app.dashboard_status()['state'], 'unpublished')
+        self.prepare()
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows Authenticode policy')
+    def test_windows_signature_policy_rejects_unsigned_fixture(self):
+        from windows_updates import signature
+        path = self.root / 'Untrusted.exe'
+        path.write_bytes(b'Unsigned data, never executed')
+        with self.assertRaisesRegex(ValueError, 'Authenticode'):
+            signature(path)
