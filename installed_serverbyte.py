@@ -4,12 +4,14 @@ import os
 from pathlib import Path
 import sys
 import tkinter as tk
+import webbrowser
 from tkinter import messagebox
 
 import desktop
 from local_files import checked_directory, outside_public
 from settings_env import setting
 from setup_wizard import Wizard
+import windows_service
 
 
 def state_directory(local_appdata):
@@ -41,10 +43,18 @@ def main():
     if sys.platform != 'win32' or not getattr(sys, 'frozen', False):
         raise SystemExit('Use Setup-ServerByte.cmd from a source checkout.')
     parser = argparse.ArgumentParser()
-    parser.add_argument('--setup', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--windows-service', action='store_true', help=argparse.SUPPRESS)
+    mode.add_argument('--service-dashboard', action='store_true')
+    mode.add_argument('--setup', action='store_true')
     parser.add_argument('--tray', action='store_true')
     parser.add_argument('--docker-warmup', type=int, default=0)
     options = parser.parse_args()
+    if options.windows_service:
+        return windows_service.dispatch()
+    if options.service_dashboard:
+        webbrowser.open(windows_service.DASHBOARD)
+        return 0
     try:
         root = state_directory(os.environ.get('LOCALAPPDATA', ''))
         config, data = defaults(root)

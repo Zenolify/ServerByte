@@ -1,0 +1,36 @@
+name: Windows installer
+on:
+  pull_request:
+    branches: [main, review/sb-five]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - run: python -m pip install -r requirements-windows-build.txt
+      - run: python -m unittest discover -s tests
+      - name: Build unsigned installer
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          .\Build-Windows.ps1 -OutputDirectory "${{ runner.temp }}\ServerByte-build" -Iscc $iscc
+          $installer = Get-ChildItem -LiteralPath "${{ runner.temp }}\ServerByte-build" -Filter '*.exe' -File
+          "artifact=$($installer.BaseName)" >> $env:GITHUB_OUTPUT
+        id: installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.installer.outputs.artifact }}-unsigned
+          path: |
+            ${{ runner.temp }}/ServerByte-build/ServerByte-*-Windows.exe
+            ${{ runner.temp }}/ServerByte-build/ServerByte-*-Windows.exe.sha256
+          if-no-files-found: error
