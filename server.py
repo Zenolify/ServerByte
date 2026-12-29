@@ -299,7 +299,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def viewer_state(self, view):
         # Never request inventory or load the developer view for a viewer.
-        state = self.pet.station.snapshot('monitor' if view == 'monitor' else 'pet')
+        state = self.pet.station.snapshot(view if view in ('monitor', 'dashboard') else 'pet')
         pet = self.pet.snapshot()
         settings = {k: state['settings'][k] for k in ('name', 'theme', 'hat', 'cpu', 'ram', 'disk', 'serverName', 'chassis')}
         services = {}
@@ -330,7 +330,7 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == '/api/state':
             view = parse_qs(urlsplit(self.path).query).get('view', ['all'])[0]
-            if view not in ('pet', 'monitor', 'developer', 'all'):
+            if view not in ('dashboard', 'pet', 'monitor', 'developer', 'all'):
                 self.send_error(400)
                 return
             if self.viewer:

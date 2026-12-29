@@ -414,7 +414,7 @@ async function refresh(){
   const view=page, controller=currentRequest=new AbortController()
   const timeout=setTimeout(()=>controller.abort(),12000)
   try{
-    const next=await api('state?view='+(view==='dashboard'?'pet':view),null,controller.signal)
+    const next=await api('state?view='+view,null,controller.signal)
     if(id!==requestId)return
     document.body.dataset.access=next.readOnly?'viewer':'admin'
     $('logout').hidden=!next.browserLogin

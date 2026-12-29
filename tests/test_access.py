@@ -127,11 +127,14 @@ class AccessTests(unittest.TestCase):
                                                             'playersMax': 20, 'raw': 'private-activity'}}
         self.pet.notes.append({'text': 'secret-diary'})
         with patch.object(station, 'request_inventory') as inventory:
-            for view in ('developer', 'all', '%64eveloper', 'monitor', 'pet'):
+            previous_watch = station._watch_until
+            for view in ('dashboard', 'developer', 'all', '%64eveloper', 'monitor', 'pet'):
                 status, _, body = self.request('GET', '/api/state?view=' + view, auth=auth)
                 self.assertEqual(status, 200)
                 data = json.loads(body)
                 self.assertTrue(data['readOnly'])
+                if view == 'dashboard':
+                    self.assertEqual(station._watch_until, previous_watch)
                 self.assertNotIn('events', data)
                 self.assertNotIn('localHardware', data)
                 self.assertNotIn('launchUrl', data['services']['Service'])
