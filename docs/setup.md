@@ -9,7 +9,7 @@ The wizard is a portable Python program. Run it as the Windows account that will
 3. It attempts a single TCP connection to each default port on 127.0.0.1, with a 250 ms timeout per port. It sends no application data or API credentials. No LAN addresses are checked. If connecting could wake a sleeping server, skip this step.
 4. Choose only the checks you want. Immich (2283), Jellyfin (8096), Nextcloud (8080) and Tinsel FM (3000) use application health checks once the dashboard starts. Minecraft (25565), HTTPS (443) and Syncthing (8384) use TCP reachability. No check is selected automatically based on an open port.
 5. Review the additions and local access warning. Existing labels are matched without regard to case and kept unchanged. A service configured under a different name may already cover the same port. Leave that preset unchecked. A blank selection on a new installation enables host monitoring alone.
-6. Save, then start the dashboard explicitly. A second dashboard cannot use the same database. Stop a running copy before restarting it with new settings. An existing configuration may enable recovery, alerts or other integrations when the dashboard starts.
+6. Save, then choose **Open desktop app** or **Console** for troubleshooting. A second dashboard cannot use the same database. Stop a running copy before restarting it with new settings. An existing configuration may enable recovery, alerts or other integrations when the dashboard starts.
 
 ## Configuration and rollback
 
@@ -21,7 +21,9 @@ An update stages the new JSON beside the original and preserves the old bytes in
 
 ## Optional sign-in startup
 
-Select **Prepare a sign-in task for manual import** before review. Saving creates `ServerByte-setup.xml` and a private checksum receipt, `.serverbyte-setup.sha256`. No task is registered. Both files must be absent before export. If export is interrupted, inspect and move any leftover files to a private archive before retrying.
+Select **Prepare a tray app sign-in task for manual import** before review. Saving creates `ServerByte-setup.xml` and a private checksum receipt, `.serverbyte-setup.sha256`. No task is registered. Both files must be absent before export. If export is interrupted, inspect and move any leftover files to a private archive before retrying.
+
+The wizard exports an interactive task that runs `pythonw.exe` with the absolute path to `desktop.py` and `--require-config --docker-warmup 180 --tray`. It starts hidden only when the tray icon is available. If a previous task already runs `server.py`, keep that setup or retire only the verified ServerByte task before importing a replacement. Existing exports are never overwritten. The standalone generator still produces a background monitor without a tray.
 
 Open Task Scheduler and select **Import Task** only after checking the user, absolute paths and arguments. Choose **ServerByte** as the task name. Leave highest privileges unchecked. Keep one task only. Allow 30 seconds after sign-in. The task requests a 180-second Docker warmup for inventory and checks marked with a container or `"dockerDependent": true`. TCP and service presets are not automatically marked as Docker-dependent.
 
@@ -42,7 +44,7 @@ History and settings live in the data folder. Sample, check and event history is
 
 ## Stop or uninstall
 
-1. Close setup and stop the console with Ctrl+C. If you imported a task, verify its action points to this copy of server.py. Disable, end and delete only that task in Task Scheduler.
+1. Close setup and choose Exit ServerByte or stop the console with Ctrl+C. If you imported a task, verify its action points to this copy of desktop.py or server.py. Disable, end and delete only that task in Task Scheduler.
 2. Run `Setup-ServerByte.cmd`, select **Uninstall…** and confirm. It removes only the wizard XML that still matches its receipt and the receipt itself. It leaves edited exports, standalone startup XML, programs, services, history and configuration alone. It cannot unregister an imported task.
 3. Archive the portable folder. Preserve `home.json`, `.data`, backups and any custom locations before deleting any program files yourself. Removing ServerByte requires no changes to Docker, Python, media libraries, firewall rules or Cloudflare.
 
@@ -51,3 +53,9 @@ History and settings live in the data folder. Sample, check and event history is
 Use a disposable copy of the review branch, an empty private folder and a test account without production credentials. From the project folder run `py -3 -m unittest discover -s tests -p "test_setup*.py" -v`. The Tk test uses a hidden window and simulated detection and launch. Tests never register tasks.
 
 For a manual trial, verify scaling, keyboard navigation and the missing-Python message. Try host-only setup first. Confirm Cancel leaves no config, Save creates only the requested checks and an edit made during review prevents saving. Test removal on the generated XML and on an edited copy. Verify the original configuration, unrelated files and history remain intact. Confirm the console stays on loopback. Live services, mapped disk counters, startup registration and reboot behavior need separate permission and verification.
+
+## Verify desktop mode on Windows
+
+Use a disposable Windows account with an isolated copy, test configuration and data. Leave scheduled startup off. Start `Start-ServerByte.cmd` and verify the console disappears and one dashboard listens on loopback. Check the four tiles at normal and high display scaling. Confirm Settings opens the preferences dialog, then cancel. Open Monitor, select Live · 1 min, watch points age out after a minute and switch back to 24 hours. Hide the browser tab and verify live requests pause.
+
+Try the title-bar minimise button, close button and explicit tray button separately. Restore from the notification area after each. Right-click and test Show, Monitor, Settings and dismissing the menu. Repeat with `pythonw.exe desktop.py --tray` after exiting the first copy. Check that the dashboard remains reachable while hidden. A second launch should report a conflict without stopping the original. Cancel Exit once, then confirm Exit and verify the icon and listener disappear. Repeat with a private viewer fixture and verify Settings cannot edit preferences. Native tests simulate shell registration. Interactive tray behaviour and scaling need manual desktop verification.

@@ -20,6 +20,15 @@ USER = r'HOME\Monitor'
 
 
 class StartupTests(unittest.TestCase):
+    def test_tray_requires_interactive_sign_in(self):
+        xml = startup.definition(ROOT, PYTHON, USER, desktop=True)
+        task = ET.fromstring(xml)
+        self.assertEqual(task.findtext('.//{*}LogonType'), 'InteractiveToken')
+        self.assertEqual(task.findtext('.//{*}Arguments'),
+                         f'"{ROOT / "desktop.py"}" --require-config --docker-warmup 180 --tray')
+        with self.assertRaises(ValueError):
+            startup.definition(ROOT, PYTHON, USER, boot=True, desktop=True)
+
     def test_task_actions_and_triggers(self):
         for boot in (False, True):
             with patch.dict(os.environ, FROSTBYTE_VIEW_PASSWORD='never-embed-this'):

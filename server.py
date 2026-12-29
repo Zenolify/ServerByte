@@ -17,6 +17,8 @@ from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit, urlunsplit, parse_qs
 
+import browser_sessions
+import browser_security
 import integrations
 from controller import recovery_controller
 from local_files import PUBLIC_DIRECTORY, checked_directory, open_regular
@@ -40,7 +42,7 @@ class FailedAuth:
         self.failures = 0
         self.expires = 0
 
-    def check(self, access, header):
+    def check(self, access, header, allowed=None):
         if not header:
             return None, 0
         with self.lock:
@@ -50,7 +52,8 @@ class FailedAuth:
             if self.failures >= self.limit:
                 return None, math.ceil(self.expires - now)
             role = access.role(header)
-            if role is None:
+            if role is None or (allowed is not None and not allowed(role)):
+                role = None
                 if self.failures == 0:
                     self.expires = now + self.window_seconds
                 self.failures += 1
@@ -61,6 +64,11 @@ class Access:
     """Authenticate every request when private viewing is enabled, including assets."""
     def __init__(self, cfg):
         enabled = cfg.get('privateAccess', False)
+        login = cfg.get('browserLogin', False)
+        if type(login) is not bool or (login and not enabled):
+            raise ValueError('browserLogin requires privateAccess and a boolean flag')
+        self.sessions = browser_sessions.Sessions() if login else None
+        self.activity = browser_security.SecurityActivity() if login else None
         self.host = cfg.get('privateHost')
         self.viewer = self.admin = None
         self.local_failures = FailedAuth()
@@ -69,6 +77,7 @@ class Access:
             raise ValueError('privateAccess must be a boolean')
         viewer = setting('VIEW_PASSWORD')
         admin = setting('ADMIN_PASSWORD')
+        self.totp = browser_security.Totp(cfg.get('browserTotp', False), login, admin is not None)
         if not enabled:
             if 'privateHost' in cfg or viewer is not None or admin is not None:
                 raise ValueError('Set privateAccess to true before configuring dashboard access')
@@ -157,6 +166,60 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         super().end_headers()
 
+    def json_object(self):
+        lengths = self.headers.get_all('Content-Length', [])
+        if len(lengths) != 1 or self.headers.get('Transfer-Encoding') is not None:
+            raise ValueError('Send a small JSON object with a content length')
+        length = int(lengths[0])
+        if not 0 < length <= 4096 or self.headers.get_content_type() != 'application/json':
+            raise ValueError('Send a small JSON object')
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise ValueError('Incomplete request body')
+        body = json.loads(raw)
+        if not isinstance(body, dict):
+            raise ValueError('Expected an object')
+        return body
+
+    def login_response(self, status, *, token=None, retry=0):
+        self.send_response(status)
+        if token is not None:
+            self.send_header('Set-Cookie', browser_sessions.cookie(self.private, token))
+        if retry:
+            self.send_header('Retry-After', str(retry))
+        if status == 303:
+            self.send_header('Location', '/login.html')
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+        return False
+
+    def login(self, host, previous):
+        try:
+            body = self.json_object()
+            name, password = body['username'], body['password']
+            if not isinstance(name, str) or not isinstance(password, str) or ':' in name:
+                raise ValueError
+            encoded = base64.b64encode((name + ':' + password).encode()).decode()
+        except (KeyError, ValueError, RecursionError):
+            return self.login_response(400)
+        failures = self.access.private_failures if self.private else self.access.local_failures
+        totp = self.access.totp
+
+        def allowed(role):
+            return (not self.private or role == 'viewer') and (
+                not totp.secrets or totp.verify(role, body.get('code'), self.pet.data_dir))
+
+        role, retry = failures.check(self.access, 'Basic ' + encoded, allowed)
+        if retry:
+            self.access.activity.record('login-throttled', self.private)
+            return self.login_response(429, retry=retry)
+        if not role:
+            self.access.activity.record('login-denied', self.private)
+            return self.login_response(401)
+        token = self.access.sessions.issue(host, role, previous)
+        self.access.activity.record('login-accepted', self.private, role)
+        return self.login_response(204, token=token)
+
     def parse_request(self):
         if not super().parse_request():
             return False
@@ -179,7 +242,33 @@ class Handler(SimpleHTTPRequestHandler):
                        for h in self.headers)):
             self.send_error(403)
             return False
-        if self.access.viewer is None:
+        sessions = self.access.sessions
+        self.private = private
+        if sessions:
+            if self.command in ('GET', 'HEAD') and self.path in ('/login.html', '/login.js'):
+                return True
+            if self.command == 'GET' and self.path == '/api/login/options':
+                self.send_json({'totp': bool(self.access.totp.secrets)})
+                return False
+            token = browser_sessions.read_token(self.headers.get_all('Cookie', []), private)
+            if self.command == 'POST':
+                if origins != [expected]:
+                    self.send_error(403)
+                    return False
+                if self.path == '/api/login':
+                    return self.login(host, token)
+                if self.path == '/api/logout':
+                    role = sessions.lookup(host, token, revoke=True)
+                    if role:
+                        self.access.activity.record('logout', private, role)
+                    return self.login_response(204, token='')
+            role = sessions.lookup(host, token)
+            if not role:
+                if self.command == 'GET' and urlsplit(self.path).path in ('/', '/index.html', '/developer/'):
+                    return self.login_response(303)
+                return self.login_response(401)
+            retry = 0
+        elif self.access.viewer is None:
             role, retry = 'admin', 0
         else:
             failures = self.access.private_failures if private else self.access.local_failures
@@ -210,17 +299,17 @@ class Handler(SimpleHTTPRequestHandler):
 
     def viewer_state(self, view):
         # Never request inventory or load the developer view for a viewer.
-        state = self.pet.station.snapshot('monitor' if view == 'monitor' else 'pet')
+        state = self.pet.station.snapshot(view if view in ('monitor', 'dashboard') else 'pet')
         pet = self.pet.snapshot()
-        settings = {k: state['settings'][k] for k in ('name', 'theme', 'hat', 'cpu', 'ram', 'disk')}
+        settings = {k: state['settings'][k] for k in ('name', 'theme', 'hat', 'cpu', 'ram', 'disk', 'serverName', 'chassis')}
         services = {}
         for name, row in state['services'].items():
             incident = row['incident']
-            services[name] = {k: row[k] for k in ('ok', 'ms', 'detail', 'maintenance',
+            services[name] = {k: row[k] for k in ('kind', 'ok', 'ms', 'detail', 'maintenance',
                                                    'maintenanceWindow') if k in row}
             services[name]['activity'] = {k: v for k, v in row['activity'].items()
                                           if type(v) in (bool, int, float) and k in (
-                                              'streams', 'transcoding', 'assets', 'newAssets', 'storageBytes',
+                                              'photos', 'videos', 'bitrateBps', 'tunnelReady', 'streams', 'transcoding', 'assets', 'newAssets', 'storageBytes',
                                               'failedJobs', 'activeJobs', 'jobsUnavailable', 'lastSync',
                                               'syncFailures', 'certificateDays', 'spotifyConfigured', 'ageSeconds',
                                               'playersOnline', 'playersMax', 'lastBackup',
@@ -241,7 +330,7 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == '/api/state':
             view = parse_qs(urlsplit(self.path).query).get('view', ['all'])[0]
-            if view not in ('pet', 'monitor', 'developer', 'all'):
+            if view not in ('dashboard', 'pet', 'monitor', 'developer', 'all'):
                 self.send_error(400)
                 return
             if self.viewer:
@@ -250,8 +339,14 @@ class Handler(SimpleHTTPRequestHandler):
                 if view in ('monitor', 'all'):
                     self.pet.station.request_inventory()
                 state = {**self.pet.snapshot(), **self.pet.station.snapshot(view)}
+                if view == 'monitor':
+                    state['localHardware'] = self.pet.station.insights.snapshot()
             if not state['vitals']['hostFresh'] and 'network' in state:
                 state['network'] = [None, None]
+            if self.access.sessions:
+                state["browserLogin"] = True
+                if not self.viewer and view == "developer":
+                    state["securityEvents"] = self.access.activity.snapshot()
             self.send_json(state)
         elif path == '/api/summary':
             v = self.pet.current_vitals()
@@ -259,7 +354,11 @@ class Handler(SimpleHTTPRequestHandler):
                                 services=self.pet.station.healthy_count()))
         elif path == '/api/history':
             days = parse_qs(urlsplit(self.path).query).get('days', ['1'])[0]
-            if days in ('1', '7', '30'):
+            if days in ('5m', '15m', '1h'):
+                self.send_json(self.pet.station.history(days))
+            elif days == 'live':
+                self.send_json(self.pet.station.live_history())
+            elif days in ('1', '7', '30'):
                 self.send_json(self.pet.station.history(int(days)))
             else:
                 self.send_error(400)
@@ -284,18 +383,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(self.pet.start_demo())
         elif path in ('/api/settings', '/api/ask', '/api/recover'):
             try:
-                lengths = self.headers.get_all('Content-Length', [])
-                if len(lengths) != 1 or self.headers.get('Transfer-Encoding') is not None:
-                    raise ValueError('Send a small JSON object with a content length')
-                length = int(lengths[0])
-                if not 0 < length <= 4096 or self.headers.get_content_type() != 'application/json':
-                    raise ValueError('Send a small JSON object')
-                raw = self.rfile.read(length)
-                if len(raw) != length:
-                    raise ValueError('Incomplete request body')
-                body = json.loads(raw)
-                if not isinstance(body, dict):
-                    raise ValueError('Expected an object')
+                body = self.json_object()
                 station = self.pet.station
                 if path == '/api/settings':
                     self.send_json(station.configure(body))
@@ -391,32 +479,34 @@ class DashboardServer(ThreadingHTTPServer):
         super().server_bind()
 
 
-def main():
+def main(argv=None, *, ready=None, browser_setup=None):
     parser = argparse.ArgumentParser(description='Run the ServerByte snow globe.')
     parser.add_argument('--host', default='127.0.0.1', choices=['127.0.0.1'])
     parser.add_argument('--port', type=int, default=8000)
     parser.add_argument('--note-interval', type=int, default=60)
     parser.add_argument('--docker-warmup', type=int, default=0, metavar='SECONDS')
     parser.add_argument('--require-config', action='store_true')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not 0 <= args.docker_warmup <= 1800:
         parser.error('--docker-warmup must be between 0 and 1800 seconds')
     if args.note_interval < 1:
         parser.error('--note-interval must be at least one second')
 
     config_requested = args.require_config or setting('CONFIG') is not None
-    cfg = integrations.config(require_file=config_requested)
+    cfg = integrations.config(require_file=config_requested or browser_setup is not None)
+    if browser_setup is not None:
+        cfg = browser_setup(cfg)
     access = Access(cfg)
     try:
         with recovery_controller(cfg):
-            serve(args, cfg, access)
+            serve(args, cfg, access, ready=ready)
     except BlockingIOError:
         parser.error('Another recovery controller is active. Stop it before starting this instance.')
     except sqlite3.Error:
         parser.error('Cannot open the monitor database. Check for another instance or storage errors.')
 
 
-def serve(args, cfg, access):
+def serve(args, cfg, access, *, ready=None):
     pet = Pet(Path(setting('DATA_DIR', ROOT / '.data')))
     pet.station = Station(pet, cfg, docker_warmup=args.docker_warmup)
     with DashboardServer((args.host, args.port), partial(Handler, pet=pet, access=access)) as server:
@@ -428,6 +518,8 @@ def serve(args, cfg, access):
             threading.Thread(target=pet.trigger.run_loop, daemon=True).start()
         print(f'ServerByte is listening at http://{args.host}:{server.server_port}', flush=True)
         try:
+            if ready is not None:
+                ready(server, pet)
             server.serve_forever(poll_interval=2)
         except KeyboardInterrupt:
             pass

@@ -328,6 +328,26 @@ class HomeTests(unittest.TestCase):
             self.assertEqual(io.containers()['app']['state'], 'exited')
             self.assertEqual(cli.call_count, 1)
 
+    def test_live_minute_uses_bounded_cache_without_database_work(self):
+        self.pet._host_sample_at = None
+        sql = []
+        self.s.db.set_trace_callback(sql.append)
+        with patch('station.time.monotonic') as clock, patch.object(host_metrics, 'network') as read:
+            read.return_value = (200, 100)
+            for t in range(100, 180):
+                clock.return_value = t
+                self.s.live_history()
+                self.s.pulse()
+            points = self.s.live_history()['points']
+            self.assertEqual(read.call_count, 40)
+            self.assertLessEqual(len(self.s._live), 32)
+            self.assertEqual(len(points), 30)
+            self.assertEqual(points[-1], [-1, None, None, None, 0, 0])
+            self.assertTrue(all(-60 <= p[0] <= 0 for p in points))
+            clock.return_value = 240
+            self.assertEqual(self.s.live_history(), {'points': []})
+            self.assertFalse(sql)
+
     def test_idle_network_sampling_and_visible_companion(self):
         with patch('station.time.monotonic') as clock, patch.object(host_metrics, 'network') as read:
             read.side_effect = [(100, 100), (250, 400), (290, 420), (590, 720)]

@@ -65,3 +65,65 @@ article,dialog{padding:16px}.grid,.pair,.three{gap:10px;margin:10px 0}
 #world:fullscreen #poke{top:53%}
 button,.button,select{padding:9px 10px;font-size:13px}
 }
+
+.dashboard-title{margin:32px 0 20px;align-items:flex-end}
+.dashboard-title h1{font-size:clamp(32px,5vw,48px);overflow-wrap:anywhere}
+.dashboard-title p{margin:5px 0 0;overflow-wrap:anywhere}
+#dashboard-widgets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+#dashboard-widgets>article{min-width:0;margin:0}
+#dashboard-widgets>[data-wide=true]{grid-column:1/-1}
+#dashboard-widgets.all-hidden::after{content:"Use Edit layout to show dashboard widgets.";color:var(--muted)}
+.server-overview{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
+.server-overview[data-wide=true]{grid-template-columns:1.1fr 1fr;gap:0}
+.server-identity,.health-panel{display:flex;align-items:center;gap:22px;min-width:0}
+.server-overview[data-wide=true] .health-panel{border-left:1px solid var(--line);padding-left:26px}
+.server-art{display:grid;place-items:center;width:45%;max-width:190px;min-width:90px;border-radius:15px;background:var(--tint);color:var(--blue)}
+.server-art svg{display:block;width:100%;height:auto}
+.machine-shadow{fill:none;stroke:currentColor;stroke-width:2;opacity:.28}
+.machine-side,.machine-face{stroke:currentColor;stroke-width:2;stroke-linejoin:round;fill:white}
+.machine-side{fill:var(--tint)}
+.machine-line{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;opacity:.7}
+.machine-light{fill:currentColor}
+.host-meta{display:grid;gap:6px;margin:10px 0 0}
+.host-meta div{display:flex;gap:9px;flex-wrap:wrap}
+.host-meta dt{color:var(--muted);min-width:45px}
+.host-meta dd{margin:0;font-weight:600}
+.score-ring{--score:0%;display:grid;place-items:center;isolation:isolate;position:relative;width:94px;height:94px;flex:none;border-radius:50%;background:conic-gradient(var(--blue) var(--score),var(--tint) 0)}
+.score-ring.has-risk{background:conic-gradient(#b3522c var(--score),#ffece0 0)}
+.score-ring::before{content:"";position:absolute;inset:7px;border-radius:50%;background:white;z-index:-1}
+.score-ring strong{font-size:20px;font-variant-numeric:tabular-nums;letter-spacing:-.06em}
+.health-panel p{margin:6px 0;font-size:14px}
+.health-panel details{font-size:13px;color:var(--muted)}
+.health-panel summary{cursor:pointer;color:var(--blue);font-weight:600}
+.dashboard-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}
+.dashboard-metrics>div{padding:14px 15px;background:var(--tint);border-radius:12px;min-width:0}
+.dashboard-metrics .track{background:white}
+.dashboard-services{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin-top:14px}
+.service-card{display:flex;flex-direction:column;gap:5px;border:1px solid var(--line);border-radius:12px;padding:15px;min-width:0;overflow-wrap:anywhere}
+.service-card h3{margin:0;min-width:0;font-size:17px}
+.service-card .tag{white-space:nowrap}
+.service-card p{font-size:13px;margin:3px 0 6px}
+.service-card .button{align-self:flex-start;margin-top:auto;font-size:13px;padding:6px 9px}
+.service-activity{display:flex;gap:5px;flex-wrap:wrap}
+.service-activity .tag{font-size:12px;background:var(--tint);color:var(--blue);padding:3px 7px;white-space:normal}
+#notifications span{background:var(--tint);color:var(--blue);border-radius:20px;padding:0 6px}
+#notification-panel,#layout-panel,#preferences{width:min(540px,94%);max-width:94%;max-height:90vh}
+#notification-list ul{margin-bottom:0;padding-left:22px;overflow-wrap:anywhere}
+#notification-list li+li{margin-top:8px}
+#reset-layout{margin-top:15px}
+@media(max-width:1050px){
+  header .bar{flex-wrap:wrap;padding:12px 0}
+  header nav{width:100%;order:3}
+}
+@media(max-width:800px){
+  .dashboard-title{margin:20px 0 14px}
+  #dashboard-widgets,.server-overview[data-wide=true]{grid-template-columns:1fr;gap:10px}
+  .server-overview[data-wide=true] .health-panel{border-left:0;border-top:1px solid var(--line);padding:12px 0 0}
+  .dashboard-metrics{gap:6px}
+  .dashboard-metrics>div{padding:8px}
+  .dashboard-metrics small{letter-spacing:.04em}
+}
+@media(max-width:420px){
+  .server-identity,.health-panel{gap:12px}
+  .dashboard-metrics{grid-template-columns:1fr}
+}
