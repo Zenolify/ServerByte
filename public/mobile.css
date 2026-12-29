@@ -1,0 +1,21 @@
+@media(max-width:800px){
+  body{padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+  header .bar{min-height:60px}
+  header nav{position:fixed;inset:auto 0 0;z-index:20;background:white;border-top:1px solid var(--line);padding:8px 1% calc(8px + env(safe-area-inset-bottom));box-shadow:0 -5px 25px #172f4009}
+  header nav a{min-height:46px;display:grid;align-items:center;font-size:clamp(11px,3.1vw,15px);padding-inline:1px}
+  input,textarea,select{font-size:16px}
+  main button,main select{min-height:42px}
+  .brand{font-size:20px}
+  .bar .tools{gap:5px;flex-wrap:wrap}
+  .bar .tag{font-size:12px}
+  dialog{max-width:94vw;max-height:88dvh;overflow:auto}
+  html{scroll-padding-bottom:92px}
+}
+#device-options{margin:24px auto;color:var(--muted);font-size:14px}
+#device-options summary{cursor:pointer;font-weight:600;padding:10px 0}
+#device-options button{margin:10px 10px 0 0}
+#privacy{border:0;border-radius:22px;color:#172f40;width:min(90%,390px);padding:30px}
+#privacy::backdrop{background:#edf4fa}
+#privacy p{margin:12px 0 22px}
+body.disconnected>:not(#privacy){visibility:hidden!important}
+body.disconnected{overflow:hidden}

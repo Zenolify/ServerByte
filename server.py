@@ -20,6 +20,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qs
 import browser_sessions
 import browser_security
 import integrations
+import diagnostics
 from controller import recovery_controller
 from local_files import PUBLIC_DIRECTORY, checked_directory, open_regular
 from station import Station
@@ -142,7 +143,9 @@ class Handler(SimpleHTTPRequestHandler):
         self.rfile.close()
         self.rfile = io.BufferedReader(RequestReader(self.connection, self.timeout, self.request_timeout))
 
-    def __init__(self, *args, pet, access, **kwargs):
+    def __init__(self, *args, pet, access, require_config=False, service_mode=False, **kwargs):
+        self.require_config = require_config
+        self.service_mode = service_mode
         self.access = access
         self.pet = pet
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
@@ -264,7 +267,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.login_response(204, token='')
             role = sessions.lookup(host, token)
             if not role:
-                if self.command == 'GET' and urlsplit(self.path).path in ('/', '/index.html', '/developer/'):
+                if self.command == 'GET' and urlsplit(self.path).path in ('/', '/index.html', '/developer/', '/companion.html'):
                     return self.login_response(303)
                 return self.login_response(401)
             retry = 0
@@ -285,14 +288,21 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header('Content-Length', '0')
             self.end_headers()
             return False
-        self.viewer = role == 'viewer'
+        self.viewer = self.service_mode or role == 'viewer'
         path = urlsplit(self.path).path
+        subscription = (self.command == 'POST' and path == '/api/push'
+                        and not self.service_mode and self.pet.station.push.enabled)
         if ((private and not self.viewer)
                 or (self.command == 'POST' and origins != [expected])
-                or (self.viewer and (self.command not in ('GET', 'HEAD')
+                or (self.viewer and not subscription and (self.command not in ('GET', 'HEAD')
                                      or path not in ('/', '/index.html', '/app.js', '/style.css',
+                                                     '/dashboard.js', '/dashboard.css', '/admin-tools.js', '/admin-tools.css',
+                                                     '/reports.js', '/manifest.webmanifest', '/sw.js', '/mobile.js', '/mobile.css',
+                                                     '/companion.html', '/companion.js', '/companion.css',
+                                                     '/diagnostics.js', '/diagnostics.css', '/apple-touch-icon.png',
+                                                     '/icon-192.png', '/icon-512.png', '/api/push',
                                                      '/scene.js', '/serverbyte.png', '/favicon.ico',
-                                                     '/api/state', '/api/history', '/api/summary')))):
+                                                     '/api/state', '/api/history', '/api/summary', '/api/boot-host')))):
             self.send_error(403)
             return False
         return True
@@ -321,25 +331,59 @@ class Handler(SimpleHTTPRequestHandler):
                                            if k in incident}
         return dict(readOnly=True, vitals=pet['vitals'], pokes=pet['pokes'], notes=[],
                     recovery={'resting': pet['recovery']['resting']}, services=services, settings=settings,
-                    progress=state['progress'], system=state['system'], alerts=state['alerts'],
+                    hotDrive=state.get('hotDrive', False), progress=state['progress'], system=state['system'], alerts=state['alerts'],
                     unconfirmedAlerts=state['unconfirmedAlerts'],
                     persisted=state['persisted'], lastCheck=state['lastCheck'], network=state.get('network', []),
                     drives=state.get('drives', {}), containers={}, peers={}, docker='Unavailable')
 
+    def admin_request(self):
+        tools = getattr(self.server, 'admin_tools', None)
+        if self.service_mode or self.viewer or self.private or tools is None:
+            self.send_error(403)
+            return
+        from admin_tools import AdminError
+        try:
+            result = tools.snapshot() if self.command == 'GET' else tools.mutate(self.json_object())
+        except AdminError as error:
+            self.send_json({'error': str(error)}, error.status)
+        except (OSError, sqlite3.Error, TypeError, ValueError, KeyError, RecursionError):
+            self.send_json({'error': 'Unable to complete the request. Check the local files and try again.'}, 400)
+        else:
+            self.send_json(result)
+
+    def send_history(self, days):
+        result = self.pet.station.history(days)
+        if self.viewer and 'driveHistory' in result:
+            result = {key: value for key, value in result.items() if key != 'driveHistory'}
+        self.send_json(result)
+
     def do_GET(self):
         path = urlsplit(self.path).path
-        if path == '/api/state':
+        if path == '/api/boot-host':
+            if not self.service_mode:
+                self.send_error(404)
+                return
+            vitals = self.pet.boot_snapshot()
+            self.send_json({key: vitals[key] for key in (
+                'hostFresh', 'sampleAt', 'cpuPercent', 'memoryPercent', 'memoryTotal', 'uptimeSeconds', 'uptimeSource')})
+        elif path == '/api/admin-tools':
+            return self.admin_request()
+        elif path == '/api/state':
             view = parse_qs(urlsplit(self.path).query).get('view', ['all'])[0]
+            if view == 'diagnostics':
+                view = 'developer'
             if view not in ('dashboard', 'pet', 'monitor', 'developer', 'all'):
                 self.send_error(400)
                 return
             if self.viewer:
                 state = self.viewer_state(view)
             else:
+                if view in ('dashboard', 'monitor', 'all') and self.pet.station.cfg.get('peers'):
+                    self.pet.station.request_peers()
                 if view in ('monitor', 'all'):
                     self.pet.station.request_inventory()
                 state = {**self.pet.snapshot(), **self.pet.station.snapshot(view)}
-                if view == 'monitor':
+                if view in ('monitor', 'developer'):
                     state['localHardware'] = self.pet.station.insights.snapshot()
             if not state['vitals']['hostFresh'] and 'network' in state:
                 state['network'] = [None, None]
@@ -355,13 +399,25 @@ class Handler(SimpleHTTPRequestHandler):
         elif path == '/api/history':
             days = parse_qs(urlsplit(self.path).query).get('days', ['1'])[0]
             if days in ('5m', '15m', '1h'):
-                self.send_json(self.pet.station.history(days))
+                self.send_history(days)
             elif days == 'live':
                 self.send_json(self.pet.station.live_history())
             elif days in ('1', '7', '30'):
-                self.send_json(self.pet.station.history(int(days)))
+                self.send_history(int(days))
             else:
                 self.send_error(400)
+        elif path == '/api/push':
+            self.send_json(dict(key=None if self.service_mode else self.pet.station.push.public))
+        elif path == '/api/config-validation':
+            self.send_json(diagnostics.configuration_status(require_file=self.require_config, access_validator=Access))
+        elif path == '/api/event-history':
+            try:
+                query = parse_qs(urlsplit(self.path).query, max_num_fields=8)
+                self.send_json(diagnostics.history(
+                    self.pet.station, query, worker_events=self.pet.diagnostics()['events'],
+                    security_events=self.access.activity.snapshot() if self.access.sessions else ()))
+            except ValueError:
+                self.send_json({'error': 'Invalid event filter'}, 400)
         elif path == '/api/report':
             self.send_json(dict(summary=self.pet.station.report(), diagnostics=self.pet.diagnostics(),
                                 events=self.pet.station.snapshot('developer')['events']))
@@ -377,15 +433,20 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == '/api/admin-tools':
+            return self.admin_request()
         if path == '/api/poke':
             self.send_json({'pokes': self.pet.poke()})
         elif path in ('/api/simulate', '/api/demo'):
             self.send_json(self.pet.start_demo())
-        elif path in ('/api/settings', '/api/ask', '/api/recover'):
+        elif path in ('/api/push', '/api/settings', '/api/ask', '/api/recover'):
             try:
                 body = self.json_object()
                 station = self.pet.station
-                if path == '/api/settings':
+                if path == '/api/push':
+                    station.push.update(body)
+                    self.send_json({'ok': True})
+                elif path == '/api/settings':
                     self.send_json(station.configure(body))
                 elif path == '/api/ask':
                     self.send_json(dict(message=station.report(str(body.get('question', ''))[:500])))
@@ -433,7 +494,7 @@ class Handler(SimpleHTTPRequestHandler):
 
         try:
             self.send_response(200)
-            self.send_header('Content-Type', self.guess_type(str(target)))
+            self.send_header('Content-Type', 'application/manifest+json' if target.suffix == '.webmanifest' else self.guess_type(str(target)))
             self.send_header('Content-Length', str(info.st_size))
             self.send_header('Last-Modified', self.date_time_string(info.st_mtime))
             self.end_headers()
@@ -479,7 +540,7 @@ class DashboardServer(ThreadingHTTPServer):
         super().server_bind()
 
 
-def main(argv=None, *, ready=None, browser_setup=None):
+def main(argv=None, *, ready=None, browser_setup=None, service_mode=False, stop_event=None, boot_host=None):
     parser = argparse.ArgumentParser(description='Run the ServerByte snow globe.')
     parser.add_argument('--host', default='127.0.0.1', choices=['127.0.0.1'])
     parser.add_argument('--port', type=int, default=8000)
@@ -493,38 +554,69 @@ def main(argv=None, *, ready=None, browser_setup=None):
         parser.error('--note-interval must be at least one second')
 
     config_requested = args.require_config or setting('CONFIG') is not None
-    cfg = integrations.config(require_file=config_requested or browser_setup is not None)
+    args.require_config = config_requested or browser_setup is not None
+    if service_mode:
+        if browser_setup is not None or stop_event is None or not setting('DATA_DIR'):
+            raise ValueError('Service requires an isolated data folder and stop event')
+        cfg = {'services': {}}
+    else:
+        cfg = integrations.config(require_file=args.require_config)
     if browser_setup is not None:
         cfg = browser_setup(cfg)
     access = Access(cfg)
     try:
         with recovery_controller(cfg):
-            serve(args, cfg, access, ready=ready)
+            if service_mode:
+                serve(args, cfg, access, ready=ready, stop_event=stop_event)
+            else:
+                serve(args, cfg, access, ready=ready, boot_host=boot_host)
     except BlockingIOError:
         parser.error('Another recovery controller is active. Stop it before starting this instance.')
     except sqlite3.Error:
         parser.error('Cannot open the monitor database. Check for another instance or storage errors.')
 
 
-def serve(args, cfg, access, *, ready=None):
-    pet = Pet(Path(setting('DATA_DIR', ROOT / '.data')))
+def serve(args, cfg, access, *, ready=None, stop_event=None, boot_host=None):
+    pet = Pet(Path(setting('DATA_DIR', ROOT / '.data')), boot_host=boot_host)
     pet.station = Station(pet, cfg, docker_warmup=args.docker_warmup)
-    with DashboardServer((args.host, args.port), partial(Handler, pet=pet, access=access)) as server:
-        threading.Thread(target=pet.sample_loop, args=(pet.station.pulse,), daemon=True).start()
-        for target in (pet.station.run, pet.station.background):
-            threading.Thread(target=target, daemon=True).start()
-        threading.Thread(target=pet.note_loop, args=(args.note_interval,), daemon=True).start()
-        if pet.trigger.key:
+    service = stop_event is not None
+    handler = partial(Handler, pet=pet, access=access, service_mode=service,
+                      require_config=getattr(args, 'require_config', False))
+    with DashboardServer((args.host, args.port), handler) as server:
+        # ThreadingMixIn waits for non-daemon handlers when closing the service.
+        if not service:
+            from admin_tools import AdminTools
+            server.admin_tools = AdminTools(pet.station, port=server.server_port)
+        server.daemon_threads = not service
+        workers = [threading.Thread(target=pet.sample_loop, args=(pet.station.pulse,), daemon=True),
+                   threading.Thread(target=pet.station.run, daemon=True)]
+        if not service:
+            workers.append(threading.Thread(target=pet.station.background, daemon=True))
+        for worker in workers:
+            worker.start()
+        if not service:
+            threading.Thread(target=pet.note_loop, args=(args.note_interval,), daemon=True).start()
+        if not service and pet.trigger.key:
             threading.Thread(target=pet.trigger.run_loop, daemon=True).start()
         print(f'ServerByte is listening at http://{args.host}:{server.server_port}', flush=True)
         try:
             if ready is not None:
                 ready(server, pet)
-            server.serve_forever(poll_interval=2)
+            if service:
+                server.timeout = 0.5
+                while not stop_event.is_set():
+                    server.handle_request()
+            else:
+                server.serve_forever(poll_interval=2)
         except KeyboardInterrupt:
             pass
         finally:
             pet.stop.set()
+            if service:
+                for worker in workers:
+                    worker.join()
+                server.server_close()
+                pet.station.db.close()
 
 
 if __name__ == '__main__':

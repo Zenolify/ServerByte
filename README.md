@@ -2,17 +2,23 @@
 
 # ServerByte
 
+[Windows 0.2.0 test checklist](docs/test-0.2.0.md)
+
 ServerByte is a private website that runs on your home server. Open it in a browser to see CPU and memory use, disk space, service health and outages.
 
-**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/review/sb-five.zip)** · [Setup help](docs/setup.md)
+**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/review/serverbyte-v2-6-9.zip)** · [Setup help](docs/setup.md)
 
 **First run** — use `Setup-ServerByte.cmd` to choose what to monitor. **Returning users** — use `Start-ServerByte.cmd` to open your saved configuration.
+
+**Review build** · The [standalone Windows installer recipe](docs/windows5.md) bundles Python and offers an optional, read-only boot service on loopback port 8010. The desktop can reuse the boot monitor’s host readings while serving your own integrations on port 8000. The desktop also offers a mini widget and opt-in signed installer updates. Installing the service is separate from choosing sign-in startup.
+
+See [mobile installation, optional Web Push and monitoring intervals](docs/mobile-performance.md) and the [companion guide](docs/companion.md).
 
 ## Five-minute Windows quickstart
 
 Use the Windows PC you want to monitor. You need a browser and **[Python 3.10 or newer](https://www.python.org/downloads/windows/)** with Tcl/Tk. If Python is already installed, try the wizard first. You can skip Docker, Git, cloud accounts and extra Python packages.
 
-1. **Extract the ZIP.** In File Explorer, right-click the downloaded ZIP and choose **Extract All**. Use a private folder you plan to keep. Open the extracted `ServerByte-review-sb-five` folder containing `Setup-ServerByte.cmd`.
+1. **Extract the ZIP.** In File Explorer, right-click the downloaded ZIP and choose **Extract All**. Use a private folder you plan to keep. Open the extracted `ServerByte-review-serverbyte-v2-6-9` folder containing `Setup-ServerByte.cmd`.
 2. **Double-click `Setup-ServerByte.cmd`.** Windows may hide the `.cmd` extension. Choose **Setup-ServerByte** on your first run.
 3. **Choose what to monitor.** Leave all boxes unchecked for CPU, RAM and drives only. To add apps, choose **Check this PC** and tick services you recognize. An open port is only a hint. Leave the sign-in option off for now.
 4. **Click Review changes → Save settings → Open desktop app.** New checks only observe. If you already have a configuration, the wizard keeps your existing checks and recovery permissions.
@@ -39,9 +45,9 @@ See [guided private sign-in, authenticator codes and security history](docs/secu
 | View | What you can do |
 | --- | --- |
 | **Dashboard** | [Personalise the server, layout and service cards](docs/dashboard.md). Check the health score and notifications. |
-| **Companion** | Check CPU, memory and storage at a glance. Name the companion, choose one of five scenes and unlock accessories. |
+| **Companion** | Check CPU, memory and storage at a glance. Choose a scene, unlock accessories, earn uptime achievements and float the companion on your desktop. [Companion guide](docs/companion.md). |
 | **Monitor** | Select **Live · 1 min** for a rolling minute of CPU, memory, storage use and network traffic. Compare 5 minutes, 15 minutes, 1 hour, 24 hours, 7 days or 30 days of readings. See service response times, observed outages, network traffic and optional Docker inventory. |
-| **Developer** | Review incidents and daily reports, download diagnostics or simulate an overload in an isolated diary queue. |
+| **Diagnostics** | Validate saved configuration, review service checks and incidents, and search event history. Download a report or run an isolated overload simulation from Recovery → Advanced settings. |
 
 Live graphs refresh every two seconds while visible. The first minute can be sparse because idle network samples are 15 seconds apart. Missing readings leave gaps. Service checks keep their configured intervals. Select a longer range to see availability.
 
@@ -49,7 +55,7 @@ History builds while ServerByte runs, even with the browser closed. Gaps in moni
 
 ## Configure your checks
 
-Use the wizard to **add** common checks. To change ports, rename or remove checks, stop the dashboard and edit your private `home.json`. Restart to apply changes. Here is a complete example for a fresh installation.
+Use the wizard to **add** common checks, or open **Server settings and backups** on the local Dashboard. The [local admin guide](docs/local-admin.md) covers service editing, peer servers and backups. Edit advanced options in your private `home.json`. Reopen ServerByte to apply changes. Here is a complete example for a fresh installation.
 
 ```json
 {

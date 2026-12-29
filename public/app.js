@@ -7,7 +7,7 @@ const age=n=>n>=86400?Math.floor(n/86400)+'d '+Math.floor(n/3600%24)+'h':n>=3600
 const time=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
 const row=(title,info,end='')=>'<div class="row"><div><b>'+esc(title)+'</b><div class="sub">'+esc(info)+'</div></div>'+end+'</div>'
 const tag=(s,cls='')=>'<span class="tag '+cls+'">'+esc(s)+'</span>'
-let state, days=1, page, diagnostic, toastTimer, refreshTimer, chartTimer, failures=0
+let state, days=1, page, toastTimer, refreshTimer, chartTimer, failures=0
 let requestId=0, currentRequest, activeChart
 const fragments=new Map()
 function update(id,html){
@@ -32,19 +32,9 @@ function toast(msg){
   clearTimeout(toastTimer)
   toastTimer=setTimeout(()=>$('toast').hidden=true,5000)
 }
-function mode(s){
-  const items=Object.values(s.services),v=s.vitals,o=s.settings
-  if(v.hostFresh===false)return ['warn','Waiting for host readings']
-  if(items.some(i=>i.busy||i.incident.acted&&i.incident.since&&i.incident.until>Date.now()/1000+240))return ['fix','Checking recovery']
-  if(v.cpuPercent>=o.cpu)return ['cpu','Working hard']
-  if(v.memoryPercent>=o.ram)return ['ram','Memory is filling up']
-  if(v.diskPercent>=o.disk)return ['disk','Running out of space']
-  if(s.alerts.length||items.some(i=>i.ok===false))return ['warn','Needs attention']
-  if(items.some(i=>i.activity.streams))return ['tv','Movie time']
-  if(items.some(i=>i.activity.newAssets||i.activity.activeJobs))return ['camera','Sorting photos']
-  if(s.recovery.resting||((new Date().getHours()<6||new Date().getHours()>=23)&&v.cpuPercent<10))return ['sleep','Resting']
-  return ['coffee','Coffee break']
-}
+const scene=createCompanionScene($('scene'))
+const companionReaction=createCompanionReaction()
+installCompanionControls(scene,toast)
 function details(item){
   const info=[item.detail]
   if(['Java status','Bedrock UDP status'].includes(item.detail)){
@@ -99,75 +89,10 @@ function driveRow(letter,drive){
   const used=drive.total>0?tag(pct(100*(drive.total-drive.free)/drive.total)+' used',drive.failurePredicted?'bad':''):''
   return row(letter,info.join(' · '),used)
 }
-const widgets = [
-  ['overview', 'Host overview'],
-  ['resources', 'Resources'],
-  ['services', 'Services'],
-]
-const widgetDefaults = () => widgets.map(([id]) => ({id, visible: true, wide: true}))
-function loadWidgets(){
-  const defaults = widgetDefaults()
-  try {
-    const saved = JSON.parse(localStorage.getItem('serverbyte.dashboard.layout'))
-    if(!Array.isArray(saved))return defaults
-    const seen = new Set()
-    const result = []
-    for(const item of saved){
-      if(!defaults.some(({id}) => id === item?.id) || seen.has(item.id))continue
-      seen.add(item.id)
-      result.push({id: item.id, visible: item.visible !== false, wide: item.wide !== false})
-    }
-    return result.concat(defaults.filter(({id}) => !seen.has(id)))
-  } catch {
-    return defaults
-  }
-}
-let widgetLayout = loadWidgets()
-function renderLayout(){
-  widgetLayout.forEach(({id, visible, wide}) => {
-    const widget = $('dashboard-widgets').querySelector('[data-widget="'+id+'"]')
-    widget.hidden = !visible
-    widget.dataset.wide = String(wide)
-    $('dashboard-widgets').append(widget)
-  })
-  const controls = widgetLayout.map(({id, visible, wide}, index) => {
-    const title = widgets.find(([key]) => key === id)[1]
-    const button = (action, label, disabled = false) => '<button type="button" data-action="'+action+'" aria-label="'+label+' '+title+'"'+(disabled?' disabled':'')+'>'+label+'</button>'
-    return '<div class="row" data-control="'+id+'"><div><b>'+title+'</b><div class="sub">'+(wide?'Full width':'Half width')+'</div></div><div class="tools">'+
-      button('visible', visible?'Hide':'Show')+button('wide', wide?'Narrow':'Widen')+
-      button('up', 'Move up', index===0)+button('down', 'Move down', index===widgetLayout.length-1)+'</div></div>'
-  })
-  update('widget-controls', controls.join(''))
-  $('dashboard-widgets').classList.toggle('all-hidden', widgetLayout.every(widget => !widget.visible))
-}
-function saveLayout(){
-  try {localStorage.setItem('serverbyte.dashboard.layout', JSON.stringify(widgetLayout))}
-  catch {toast('This browser could not save the layout.')}
-  renderLayout()
-}
-$('layout').onclick = () => $('layout-panel').showModal()
-$('widget-controls').onclick = event => {
-  const action = event.target.dataset.action
-  if(!action)return
-  const id = event.target.closest('[data-control]').dataset.control
-  const index = widgetLayout.findIndex(widget => widget.id === id)
-  const widget = widgetLayout[index]
-  if(action==='visible')widget.visible = !widget.visible
-  if(action==='wide')widget.wide = !widget.wide
-  if(action==='up' || action==='down'){
-    widgetLayout.splice(index, 1)
-    widgetLayout.splice(index+(action==='up'?-1:1), 0, widget)
-  }
-  saveLayout()
-  const group = $('widget-controls').querySelector('[data-control="'+id+'"]')
-  const same = group.querySelector('[data-action="'+action+'"]:not(:disabled)')
-  const focusTarget = same || group.querySelector('button')
-  focusTarget.focus()
-}
-$('reset-layout').onclick = () => {
-  widgetLayout = widgetDefaults()
-  saveLayout()
-}
+const dashboardStyle = initDashboardPersonalization({$, esc, update, toast})
+dashboardStyle.onIconChange(() => {
+  if(state)renderShortcuts(Object.entries(state.services),state.readOnly)
+})
 $('notifications').onclick = () => $('notification-panel').showModal()
 function renderNotifications(warnings){
   $('notification-count').hidden = warnings.length === 0
@@ -183,18 +108,58 @@ const serviceNames = {
   kopia: 'Backup', syncthing: 'File sync', http: 'HTTP check', tcp: 'TCP check',
   heartbeat: 'Heartbeat', tinsel: 'Music service',
 }
-function launchLink(url, readOnly){
+const pinsKey='serverbyte.dashboard.pins'
+function loadPins(){
+  try{
+    const saved=JSON.parse(localStorage.getItem(pinsKey))
+    if(Array.isArray(saved))return new Set(saved.filter(name=>typeof name==='string'))
+  }catch{}
+  return new Set()
+}
+let pins=loadPins()
+function launchLink(url, readOnly, label='Open service', icon=''){
   if(readOnly || typeof url!=='string')return ''
   try {
     const target = new URL(url)
     if(state?.browserLogin && target.hostname===location.hostname && target.origin!==location.origin)return ''
     if(!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.search || target.hash)return ''
-    return '<a class="button" href="'+esc(target.href)+'" target="_blank" rel="noopener noreferrer">Open service ↗</a>'
+    return '<a class="button" href="'+esc(target.href)+'" target="_blank" rel="noopener noreferrer">'+icon+esc(label)+' ↗</a>'
   } catch {
     return ''
   }
 }
+function pinButton(name){
+  const pinned=pins.has(name)
+  return '<button type="button" data-pin="'+esc(name)+'" aria-label="'+(pinned?'Unpin ':'Pin ')+esc(name)+'">'+
+    (pinned?'Unpin':'Pin to home')+'</button>'
+}
+function renderShortcuts(services, readOnly){
+  const byName=new Map(services)
+  const links=[]
+  if(!readOnly)for(const name of pins){
+    const link=launchLink(byName.get(name)?.launchUrl,readOnly,name,dashboardStyle.icon(name,byName.get(name)?.kind))
+    if(link)links.push('<div class="pinned-service">'+link+pinButton(name)+'</div>')
+  }
+  update('quick-links',links.join(''))
+  $('quick-access').hidden=!links.length
+  update('dashboard-services', services.map(([name,item]) => serviceCard(name,item,readOnly)).join('')||'<p>No checks configured.</p>')
+}
+$('dashboard').addEventListener('click',event=>{
+  const button=event.target.closest('button[data-pin]')
+  if(!button || !state || state.readOnly)return
+  const name=button.dataset.pin
+  if(!launchLink(state.services[name]?.launchUrl,false))return
+  const next=new Set(pins)
+  if(next.has(name))next.delete(name)
+  else next.add(name)
+  try{localStorage.setItem(pinsKey,JSON.stringify([...next]))}
+  catch{return toast('Allow browser storage to save shortcuts.')}
+  pins=next
+  renderShortcuts(Object.entries(state.services),false)
+  toast(next.has(name)?'Pinned to Shortcuts':'Shortcut removed')
+})
 function serviceCard(name, item, readOnly){
+  const link=launchLink(item.launchUrl,readOnly)
   const activity = item.activity
   const count = (value, units) => value == null ? '' : value+' '+units
   const stats = {
@@ -211,9 +176,9 @@ function serviceCard(name, item, readOnly){
   }
   const chips = [...(Object.hasOwn(stats, item.kind)?stats[item.kind]:[]), item.ms==null?'':item.ms+' ms'].filter(Boolean)
   const label = Object.hasOwn(serviceNames, item.kind)?serviceNames[item.kind]:'Service check'
-  return '<div class="service-card"><div class="line"><h3>'+esc(name)+'</h3>'+serviceStatus(item)+'</div><small>'+label+'</small>'+
+  return '<div class="service-card"><div class="line"><h3>'+dashboardStyle.icon(name,item.kind)+esc(name)+'</h3>'+serviceStatus(item)+'</div><small>'+label+'</small>'+
     (chips.length?'<div class="service-activity">'+chips.map(chip => tag(chip)).join('')+'</div>':'')+
-    '<p>'+esc(serviceDetails(item))+'</p>'+launchLink(item.launchUrl, readOnly)+'</div>'
+    '<p>'+esc(serviceDetails(item))+'</p>'+(link?'<div class="service-links">'+link+pinButton(name)+'</div>':'')+'</div>'
 }
 function dashboard(s, services, stale){
   const v = s.vitals, o = s.settings
@@ -250,7 +215,24 @@ function dashboard(s, services, stale){
       '<div class="track" aria-hidden="true"><i style="width:'+(measured?Math.max(0,Math.min(value,100)):0)+'%"></i></div>'+
       '<div class="sub">'+esc(sub)+(measured && value>=limit?' · At alert limit':'')+'</div></div>'
   }).join(''))
-  update('dashboard-services', services.map(([name,item]) => serviceCard(name,item,s.readOnly)).join('')||'<p>No checks configured.</p>')
+  dashboardStyle.syncServices(services)
+  if(!s.readOnly){
+    const peers = Object.entries(s.peers || {})
+    const metric = (label,value) => '<div><dt>'+label+'</dt><dd>'+pct(Number.isFinite(value)?value:null)+'</dd></div>'
+    const hostReadable = v.hostFresh!==false
+    const local = {cpu:hostReadable?v.cpuPercent:null, ram:hostReadable?v.memoryPercent:null,
+      disk:hostReadable?v.diskPercent:null, services:stale || (services.length && !observed.length)?null:observed.length-failed}
+    const peerCard = (name, info, here = false) =>
+      '<div class="peer-card"><div class="line"><h3>'+esc(name)+'</h3>'+
+      (here?tag('This server'):tag(info?'Reporting':'Unavailable',info?'good':''))+'</div>'+
+      (info?'<dl class="peer-metrics">'+
+        metric('CPU',info.cpu)+metric('Memory',info.ram)+metric('Disk',info.disk)+
+        '<div><dt>Online checks</dt><dd>'+esc(Number.isFinite(info.services)?info.services:'—')+'</dd></div></dl>':'')+'</div>'
+    update('dashboard-peers',peerCard(o.serverName || 'Home server',local,true)+
+      peers.map(([name,info]) => peerCard(name,info)).join(''))
+    $('dashboard-no-peers').hidden = peers.length>0
+  }
+  renderShortcuts(services,s.readOnly)
 }
 function render(){
   const s=state,v=s.vitals,o=s.settings,p=s.progress,services=Object.entries(s.services)
@@ -271,10 +253,10 @@ function render(){
   $('system').textContent=' · '+s.system
   if(page==='dashboard')dashboard(s, services, stale)
   if(page==='pet'){
-    const [action,mood]=mode(s)
+    const [action,mood]=companionReaction(s)
     if(document.activeElement!==$('theme'))$('theme').value=o.theme
     $('eyebrow').textContent=s.system.toUpperCase()+'  /  '+(v.uptimeSeconds==null?'UPTIME UNKNOWN':'UP '+age(v.uptimeSeconds).toUpperCase())
-    $('greeting').textContent=o.name+'’s '+({winter:'snow village',spring:'blossom garden',summer:'beach',autumn:'woodland',city:'server room'})[o.theme]
+    $('greeting').textContent=o.name+'’s '+(companionThemes[o.theme]||companionThemes.winter)
     $('mood').textContent=mood
     $('level').textContent='Lv '+(1+Math.floor(p.xp/60))+' · '+p.xp+' XP'
     scene.set(o,action)
@@ -288,7 +270,7 @@ function render(){
       $('pokes').textContent=s.pokes+(s.pokes===1?' pet':' pets')
     }
     $('streak').textContent=age(p.streak)+' healthy'
-    update('medals',[['First hello',s.pokes],['One hour healthy',p.streak>=3600],['First rescue',p.rescues],['100 XP',p.xp>=100]].map(([title,won])=>tag((won?'✓ ':'')+title,won?'won':'')).join(''))
+    update('medals',[['First hello',s.pokes],['One hour healthy',p.streak>=3600],['First rescue',p.rescues],['100 XP',p.xp>=100],...uptimeMedals.map(([seconds,title])=>[title,p.uptimeMilestone>=seconds])].map(([title,won])=>tag((won?'✓ ':'')+title,won?'won':'')).join(''))
   }
   if(page==='monitor'){
     renderSystem(s.localHardware)
@@ -298,43 +280,24 @@ function render(){
     }
     update('checks',services.map(([n,i])=>row(n,serviceDetails(i),serviceStatus(i))).join('')||'<p>No checks configured.</p>')
     if(!s.readOnly){
+      const containerRows=Object.entries(s.containers)
+      const peerRows=Object.entries(s.peers)
+      $('container-panel').hidden=!containerRows.length && !services.some(([,item])=>item.policy!=='observe')
+      $('peer-panel').hidden=!peerRows.length
       $('docker').textContent=s.docker
-      update('containers',Object.entries(s.containers).map(([n,i])=>row(n,[i.status,i.cpu&&'CPU '+i.cpu,i.memory&&'RAM '+i.memory,i.network&&'Net '+i.network].filter(Boolean).join(' · '),tag(i.state,i.state==='running'?'good':''))).join('')||'<p>No container readings.</p>')
-      update('peers',Object.entries(s.peers).map(([n,i])=>row(n,i?'CPU '+pct(i.cpu)+' · RAM '+pct(i.ram)+' · Disk '+pct(i.disk)+' · '+i.services+' online':'Unavailable')).join('')||'<p>Add local forwarded ports in home.json to monitor other servers.</p>')
+      update('containers',containerRows.map(([n,i])=>row(n,[i.status,i.cpu&&'CPU '+i.cpu,i.memory&&'RAM '+i.memory,i.network&&'Net '+i.network].filter(Boolean).join(' · '),tag(i.state,i.state==='running'?'good':''))).join(''))
+      update('peers',peerRows.map(([n,i])=>row(n,i?'CPU '+pct(i.cpu)+' · RAM '+pct(i.ram)+' · Disk '+pct(i.disk)+' · '+i.services+' online':'Unavailable')).join(''))
+      if(lastReport)window.showUsageReport(lastReport,o,days)
       const kwh=o.watts*168/1000
       $('cost').textContent=o.watts&&o.tariff?kwh.toFixed(2)+' kWh · £'+(kwh*o.tariff/100).toFixed(2)+' per week at '+o.watts+' W and '+o.tariff+'p/kWh.':'Enter average power and your tariff for a weekly estimate.'
     }
   }
-  if(page==='developer'){
-    $('security-panel').hidden=!s.securityEvents
-    update('security-list',(s.securityEvents||[]).map(e=>row(e.event.replaceAll('-',' '),e.scope+' · '+(e.role||'—'),esc(new Date(e.at*1000).toLocaleString()))).join('')||'<p>No browser events yet.</p>')
-    $('checked').textContent=s.lastCheck?'Checked '+time(s.lastCheck*1000):'Starting'
-    let actions=services.map(([n,i])=>{
-      const r=i.incident
-      const cooldown=Math.max(0,Math.ceil((r.until||0)-Date.now()/1000))
-      return row(n+' · '+i.policy,details(i)+(r.since?' · '+r.fails+' failures · '+r.attempts+'/2 attempts':'')+(cooldown?' · wait '+age(cooldown):''),i.eligible?'<button data-recover="'+esc(n)+'">Review recovery</button>':tag(i.busy?'Working':r.since?'Incident':i.ok?'Online':'Checking'))
-    }).join('')
-    if($('actions').innerHTML!==actions)$('actions').innerHTML=actions
-    $('daily').textContent=s.daily?s.daily.join(' · '):'Collecting first samples…'
-    $('ask').elements.question.hidden=!s.model
-    $('ask').querySelector('button').textContent=s.model?'Ask local AI':'Generate current report'
-    $('demo').disabled=s.demo.active
-    $('worker').textContent=s.recovery.message+' Demo '+s.demo.status+' · '+s.demo.queued+' queued.'
-    update('queue',s.demo.completed.map(i=>row(i.job,i.result)).join(''))
-    $('reportLink').hidden=!diagnostic?.reportAvailable
-    $('trigger').textContent=diagnostic?.trigger?.status&&diagnostic.trigger.status!=='disabled'?'Trigger.dev · '+diagnostic.trigger.status+' '+(diagnostic.trigger.summary||''):''
-    renderEvents()
-  }
-}
-function renderEvents(){
-  const filter=$('filter').value
-  const all=filter==='pet'?[]:(state?.events||[]).map(([t,...a])=>[t*1000,...a])
-  if(filter!=='home')for(const e of diagnostic?.events||[])all.push([Date.parse(e.time),e.source,e.title,e.detail])
-  update('events',all.sort((a,b)=>b[0]-a[0]).map(([t,n,title,d])=>row(n+' · '+title,d,'<time>'+new Date(t).toLocaleString()+'</time>')).join('')||'<p>No matching events yet.</p>')
 }
 function renderSystem(info){
   $('system-details').hidden=!info
-  if(!info){update('sensors','');return}
+  update('sensors',info?hardwareRows(info):'')
+}
+function hardwareRows(info){
   let text=row('Logical processors',info.cores??'Unavailable','')
   if(info.tempEnabled)text+=row('CPU temperature','Hottest supported sensor',info.temperature==null?'Unavailable':esc(info.temperature)+' °C')
   if(info.processEnabled){
@@ -344,7 +307,7 @@ function renderSystem(info){
       text+=info.top[metric].map(p=>row(p.name,'',metric==='cpu'?pct(p.cpu):bytes(p.memory))).join('')
     }
   }
-  update('sensors',text)
+  return text
 }
 function renderTrends(data){
   if(!data){update('trend','<p>Usage unavailable</p>');return}
@@ -355,12 +318,15 @@ function renderTrends(data){
     row('Previous equal period','CPU · Memory · Storage',comparison(data.previous))+
     row('Estimated time to full','Data volume · up to 7 days of hourly observations',data.daysLeft==null?'No sustained growth or insufficient history':data.daysLeft+' days'))
 }
+let lastReport=null
 async function charts(){
   clearTimeout(chartTimer)
   activeChart?.abort()
   if(document.hidden || page!=='monitor')return
   const controller=activeChart=new AbortController()
   const selected=days, live=selected==='live'
+  window.showUsageReport(null)
+  lastReport=null
   $('live-range').hidden=!live
   $('history-availability').hidden=live
   $('trend-panel').hidden=live
@@ -392,7 +358,7 @@ async function charts(){
       for(const p of h.points){
         if(p[j]==null){prev=null;continue}
         const x=4+392*(p[0]-start)/(end-start),y=114-108*p[j]/max
-        d+=(prev===null || p[0]-prev>(live?4.5:short?45:selected*490)?'M':'L')+x+' '+y+' '
+        d+=(prev===null || p[0]-prev>(live?4.5:short?(h.maxGap||45):selected*490)?'M':'L')+x+' '+y+' '
         prev=p[0]
         dots+='<circle cx="'+x+'" cy="'+y+'" r="2" fill="'+color+'"><title>'+date(p[0])+' · '+format(p[j])+'</title></circle>'
       }
@@ -404,6 +370,8 @@ async function charts(){
   }).join('')
   if(live)return
   renderTrends(h.insights)
+  lastReport=h
+  window.showUsageReport(h,state?.settings,selected)
   update('availability',Object.entries(h.availability).map(([name,r])=>row(name,r.count+' checks · '+(r.latency==null?'No response':r.latency+' ms average'),tag(r.percent+'%',r.percent===100?'good':''))).join('')||'<p>Waiting for checks…</p>')
 }
 async function refresh(){
@@ -417,18 +385,21 @@ async function refresh(){
     const next=await api('state?view='+view,null,controller.signal)
     if(id!==requestId)return
     document.body.dataset.access=next.readOnly?'viewer':'admin'
+    dashboardStyle.setAccess(!next.readOnly)
+    window.serverByteAdminTools?.setEnabled(!next.readOnly)
     $('logout').hidden=!next.browserLogin
     $('viewer').hidden=!next.readOnly
     if(next.readOnly && $('preferences').open)$('preferences').close()
-    if(next.readOnly && view==='developer'){
+    if(next.readOnly && view==='diagnostics'){
       navigate()
       return
     }
-    const diagnostics=view==='developer'?await api('diagnostics',null,controller.signal):null
+    const diagnostics=view==='diagnostics'?await api('diagnostics',null,controller.signal):null
     if(id!==requestId)return
     state=next
-    diagnostic=diagnostics
     render()
+    if(view==='diagnostics')renderDiagnostics(next, diagnostics)
+    window.dispatchEvent(new Event('serverbyte:connected'))
     if(location.hash==='#settings'){
       window.history.replaceState(null,'','#dashboard')
       if(next.readOnly)toast('Settings require local administrator access.')
@@ -446,12 +417,13 @@ async function refresh(){
     $('score-ring').style.setProperty('--score', '0%')
     $('health-message').textContent='Waiting for fresh readings.'
     renderNotifications(['Connection to ServerByte lost.'])
+    window.dispatchEvent(new Event('serverbyte:disconnected'))
   }finally{
     clearTimeout(timeout)
     if(id===requestId && !document.hidden){
       let normal=5000
       if(view==='monitor')normal=state?.docker==='Checking'?2000:15000
-      if(view==='developer' && state?.demo?.active)normal=1000
+      if(view==='diagnostics' && state?.demo?.active)normal=1000
       refreshTimer=setTimeout(refresh,failures?Math.min(60000,5000*2**failures):normal)
     }
   }
@@ -464,19 +436,26 @@ function syncView(){
   refresh()
 }
 function navigate(){
-  page=['pet','monitor','developer'].includes(location.hash.slice(1))?location.hash.slice(1):'dashboard'
-  if(page==='developer' && document.body.dataset.access==='viewer'){
+  const [route, tab]=location.hash.slice(1).split('/')
+  if(route==='developer')window.history.replaceState(null,'','#diagnostics')
+  const nextPage=route==='developer'?'diagnostics':['pet','monitor','diagnostics'].includes(route)?route:'dashboard'
+  const previousPage=page
+  page=nextPage
+  if(page==='diagnostics' && document.body.dataset.access==='viewer'){
     window.history.replaceState(null,'','#dashboard')
     page='dashboard'
   }
-  document.querySelectorAll('main section').forEach(s=>s.hidden=s.id!==page)
-  document.querySelectorAll('nav a').forEach(a=>{
+  document.querySelectorAll('main > section').forEach(s=>s.hidden=s.id!==page)
+  document.querySelectorAll('header nav a').forEach(a=>{
     const active=a.hash==='#'+page
     a.classList.toggle('active',active)
     if(active)a.setAttribute('aria-current','page')
     else a.removeAttribute('aria-current')
   })
-  syncView()
+  if(page==='diagnostics')showDiagnostics(tab)
+  else if(previousPage==='diagnostics')leaveDiagnostics()
+  if(page!==previousPage)syncView()
+  else if(location.hash==='#settings' || !state)refresh()
   window.scrollTo(0,0)
 }
 async function submit(path,body={}){
@@ -497,11 +476,10 @@ $('period').onclick=e=>{
 }
 $('theme').onchange=e=>submit('settings',{theme:e.target.value})
 $('poke').onclick=()=>{scene.pat();submit('poke')}
-$('demo').onclick=()=>submit('demo')
 $('light').onclick=e=>e.target.textContent=scene.daylight()
 $('weather').onclick=e=>{
   const on=scene.weather()
-  e.currentTarget.textContent=on?'Motion on':'Motion off'
+  e.currentTarget.textContent=on?'Weather on':'Weather off'
   e.currentTarget.setAttribute('aria-pressed',String(on))
 }
 $('full').onclick=async()=>{
@@ -509,17 +487,6 @@ $('full').onclick=async()=>{
   catch{toast('Full screen is unavailable in this browser.')}
 }
 document.onfullscreenchange=()=>$('full').textContent=document.fullscreenElement?'Exit':'Full screen'
-$('filter').onchange=renderEvents
-$('actions').onclick=event=>{
-  const name=event.target.dataset.recover
-  if(name&&confirm('Start the stopped container or restart the running container for '+name+'? Active sessions may be interrupted.'))submit('recover',{name,confirm:true})
-}
-$('ask').onsubmit=async e=>{
-  e.preventDefault()
-  $('answer').textContent='Preparing report…'
-  const result=await submit('ask',{question:$('ask').elements.question.value||'Summarise server health.'})
-  $('answer').textContent=result?.message||'Report unavailable.'
-}
 function prefs(){
   if(!state || document.body.dataset.access!=='admin')return
   const fields=$('prefs').elements
@@ -547,5 +514,5 @@ $('logout').onclick=async()=>{
 }
 window.onhashchange=navigate
 document.addEventListener('visibilitychange',syncView)
-renderLayout()
+initDiagnostics()
 navigate()

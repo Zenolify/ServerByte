@@ -45,7 +45,10 @@ def monitor_fixture(route, second_drive, dashboard=False):
         data['settings'].update(serverName='Rack <img src=x>', location='Office', hardware='Fixture SFF',
                                 chassis='sff', cpu=80, ram=80, disk=80)
         data['vitals'].update(hostFresh=True, cpuPercent=90, memoryPercent=30, diskPercent=35)
-        data.update(lastCheck=int(time.time()), persisted=True, alerts=['CPU limit reached'])
+        data.update(lastCheck=int(time.time()), persisted=True, alerts=['CPU limit reached'], peers={
+            'Backup rack <img src=x>': dict(cpu=11, ram=22, disk=33, services=2),
+            'Offline rack': None,
+        })
         data['services']['Game']['launchUrl'] = 'javascript:alert(1)'
     route.fulfill(response=response, json=data)
 
@@ -68,8 +71,11 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.goto(url)
         expect(page.locator('.brand')).to_have_text('ServerByte')
         expect(page.locator('#dashboard')).to_be_visible()
-        expect(page.locator('nav a[href="#dashboard"]')).to_have_attribute('aria-current', 'page')
+        expect(page.locator('header nav a[href="#dashboard"]')).to_have_attribute('aria-current', 'page')
         expect(page.locator('#server-name')).to_have_text('Home server')
+        page.click("#admin-tools summary")
+        expect(page.locator("#admin-tools")).to_contain_text("Back up saved settings")
+        page.click("#admin-tools summary")
         expect(page.locator('#pet')).to_be_hidden()
         page.click('#layout')
         page.get_by_role('button', name='Hide Services').click()
@@ -95,12 +101,46 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(page.locator('#server-tower')).to_be_hidden()
         expect(page.locator('#health-score')).to_have_text('75/100')
         expect(page.locator('#health-message')).to_contain_text('3 failed out of 6 completed checks')
+        page.click('#layout')
+        layout = page.locator('#layout-panel')
+        layout.get_by_role('button', name='Add Multi-server overview').click()
+        layout.get_by_role('button', name='Add Personal note').click()
+        layout.locator('[data-control="peers"] .widget-grip').drag_to(
+            layout.locator('[data-control="overview"]'), target_position={'x': 25, 'y': 5})
+        expect(layout.locator('[data-control]').first).to_have_attribute('data-control', 'peers')
+        page.select_option('#dashboard-theme', 'midnight')
+        layout.get_by_text('Edit personal note').click()
+        page.fill('#edit-dashboard-note', 'Replace filter <img src=x>')
+        layout.get_by_text('Service icons').click()
+        page.select_option('#dashboard-icon-service', 'Web service')
+        page.select_option('#dashboard-icon', 'server')
+        layout.get_by_role('button', name='Done').click()
+        page.reload()
+        expect(page.locator('body')).to_have_attribute('data-dashboard-theme', 'midnight')
+        expect(page.locator('[data-widget]').first).to_have_attribute('data-widget', 'peers')
+        expect(page.locator('#dashboard-peers')).to_contain_text('Backup rack <img src=x>')
+        expect(page.locator('#dashboard-peers')).to_contain_text('22%')
+        expect(page.locator('.peer-card').filter(has_text='Offline rack')).to_contain_text('Unavailable')
+        expect(page.locator('#dashboard-peers img')).to_have_count(0)
+        expect(page.locator('#dashboard-note')).to_have_text('Replace filter <img src=x>')
+        expect(page.locator('#dashboard-note img')).to_have_count(0)
+        expect(page.locator('.service-card').filter(has_text='Web service').locator('.service-icon')).to_have_attribute('data-icon', 'server')
         game = page.locator('.service-card').filter(has=page.get_by_role('heading', name='Game', exact=True))
         expect(game).to_contain_text('0/20 players')
         expect(game.get_by_role('link')).to_have_count(0)
         launch = page.locator('#dashboard-services').get_by_role('link', name='Open service')
         expect(launch).to_have_attribute('href', 'http://127.0.0.1:8080/')
         expect(launch).to_have_attribute('rel', 'noopener noreferrer')
+        expect(game.locator('[data-pin]')).to_have_count(0)
+        page.locator('#dashboard-services [data-pin]').click()
+        shortcut = page.locator('#quick-links a')
+        expect(shortcut).to_have_text('Web service ↗')
+        expect(shortcut.locator('.service-icon')).to_have_attribute('data-icon', 'server')
+        expect(shortcut).to_have_attribute('href', 'http://127.0.0.1:8080/')
+        page.reload()
+        expect(shortcut).to_be_visible()
+        page.locator('#quick-links [data-pin]').click()
+        expect(page.locator('#quick-access')).to_be_hidden()
         page.click('#notifications')
         expect(page.locator('#notification-panel')).to_be_visible()
         expect(page.locator('#notification-list')).to_contain_text('CPU limit reached')
@@ -108,7 +148,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(page.locator('#notification-list img')).to_have_count(0)
         page.locator('#notification-panel').get_by_role('button', name='Close').click()
         page.unroute('**/api/state?view=dashboard', dashboard_data)
-        page.click('nav a[href="#pet"]')
+        page.click('header nav a[href="#pet"]')
         expect(page.locator('#greeting')).to_contain_text('Frost')
         page.click('#settings')
         expect(page.locator('#preferences')).to_be_visible()
@@ -116,8 +156,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.goto(url + '/#settings')
         expect(page.locator('#preferences')).to_be_visible()
         page.click('#cancel')
-        page.click('nav a[href="#pet"]')
-        for theme in ('spring', 'summer', 'autumn', 'city', 'winter'):
+        page.click('header nav a[href="#pet"]')
+        for theme in ('spring', 'summer', 'autumn', 'city', 'orbit', 'cavern', 'winter'):
             page.select_option('#theme', theme)
             expect(page.locator('body')).to_have_attribute('data-theme', theme)
             page.wait_for_timeout(160)
@@ -125,9 +165,10 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 const a=document.querySelector('canvas').getContext('2d').getImageData(0,0,400,148)
                 return new Set(new Uint32Array(a.data.buffer)).size>50
             }""")
-        # Count actual canvas copies. Force the motion preference for a deterministic test.
+        # Count actual canvas copies with the low-resource setting.
         page.emulate_media(reduced_motion='no-preference')
         expect(page.locator('#weather')).to_have_attribute('aria-pressed', 'false')
+        page.select_option('#companion-motion', 'low')
         page.evaluate("""() => {
             window.blits=0
             const ctx=document.querySelector('canvas').getContext('2d')
@@ -137,6 +178,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.wait_for_timeout(850)
         assert page.evaluate('window.blits') == 0
         page.click('#weather')
+        page.select_option('#companion-motion', 'auto')
         for _ in range(30):
             if page.evaluate('window.blits') >= 3:
                 break
@@ -183,8 +225,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.route('**/api/state?view=monitor', lambda route: monitor_fixture(route, second_drive))
         for width in (1440, 375):
             page.set_viewport_size({'width': width, 'height': 840})
-            for view in ('dashboard', 'pet', 'monitor', 'developer'):
-                page.click(f'nav a[href="#{view}"]')
+            for view in ('dashboard', 'pet', 'monitor', 'diagnostics'):
+                page.click(f'header nav a[href="#{view}"]')
                 expect(page.locator('#' + view)).to_be_visible()
                 if view == 'dashboard':
                     expect(page.locator('#server-name')).to_have_text('Home lab')
@@ -193,6 +235,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 if view == 'monitor':
                     expect(page.locator('#charts svg')).to_have_count(4)
                     expect(page.locator('#cost')).to_contain_text('£1.26')
+                    expect(page.locator('#usage-report')).to_be_visible()
                     primary = page.locator('#drives .row').filter(has_text='C:')
                     expect(primary).to_contain_text('128.0 GB free of 256.0 GB')
                     expect(primary).to_contain_text('50% used')
@@ -233,10 +276,30 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width, view)
             second_drive.update(free=250_000_000_000, total=1_000_000_000_000, disk=1,
                                 temperatureC=None, failurePredicted=None)
+        page.goto(url + '/developer/')
+        expect(page).to_have_url(url + '/#diagnostics')
+        page.get_by_role('link', name='Validate configuration').click()
+        expect(page.locator('#configuration-result')).to_contain_text('Saved configuration is valid')
+        config.write_text('{ invalid')
+        page.click('#validate-configuration')
+        expect(page.locator('#configuration-result')).to_contain_text('Invalid JSON at line 1')
+        config.write_text(json.dumps({'services': {}}))
+        for tab in ('services', 'incidents', 'logs', 'recovery'):
+            page.click(f'[data-diagnostics-tab="{tab}"]')
+            expect(page.locator(f'#diagnostics-{tab}')).to_be_visible()
+        expect(page.locator('#local-ai')).to_be_hidden()
+        page.locator('#advanced-diagnostics summary').click()
         page.click('#demo')
         expect(page.locator('#worker')).to_contain_text('paused', timeout=7000)
         expect(page.locator('#worker')).to_contain_text('finished', timeout=16000)
         expect(page.locator('#queue .row')).to_have_count(3)
+        page.click('[data-diagnostics-tab="logs"]')
+        page.select_option('#filter', 'worker')
+        page.fill('#event-search', 'reports finished')
+        expect(page.locator('#events .row')).to_have_count(1)
+        expect(page.locator('#events')).to_contain_text('All three reports finished')
+        page.select_option('#filter', 'home')
+        expect(page.locator('#events')).to_contain_text('No matching events')
         assert page.request.post(url + '/api/demo').status == 403
         assert page.request.get(url + '/api/report').status == 200
         assert not errors, errors
@@ -260,6 +323,14 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             page.on('pageerror', lambda err: errors.append(str(err)))
             page.goto(url + '/#developer')
             expect(page.locator('#viewer')).to_be_visible()
+            page.evaluate("""() => localStorage.setItem('serverbyte.dashboard.layout',
+                JSON.stringify([{id:'peers', visible:true, wide:true}]))""")
+            page.reload()
+            expect(page.locator('#viewer')).to_be_visible()
+            expect(page.locator('[data-widget="peers"]')).to_be_hidden()
+            page.click('#layout')
+            expect(page.locator('[data-control="peers"]')).to_have_count(0)
+            page.locator('#layout-panel').get_by_role('button', name='Done').click()
             expect(page.locator('#dashboard')).to_be_visible()
             expect(page.locator('#server-name')).to_have_text('Home server')
             page.route('**/api/state?view=dashboard', dashboard_data)
@@ -268,18 +339,20 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             expect(page.locator('#server-description')).to_be_hidden()
             expect(page.locator('#dashboard-services').get_by_role('link')).to_have_count(0)
             page.unroute('**/api/state?view=dashboard', dashboard_data)
-            page.click('nav a[href="#pet"]')
+            page.click('header nav a[href="#pet"]')
             expect(page.locator('#greeting')).to_contain_text('Frost')
-            for selector in ('#settings', '#poke', '#edit', '#theme', '#developer', 'nav a[href="#developer"]'):
+            for selector in ('#settings', '#poke', '#edit', '#theme', '#diagnostics', 'header nav a[href="#diagnostics"]'):
                 expect(page.locator(selector)).to_be_hidden()
-            page.click('nav a[href="#monitor"]')
+            page.click('header nav a[href="#monitor"]')
             expect(page.locator('#charts svg')).to_have_count(4)
+            expect(page.locator('#quick-access')).to_be_hidden()
+            expect(page.locator('#dashboard-services [data-pin]')).to_have_count(0)
             expect(page.locator('#checks')).to_contain_text('No checks configured')
             for selector in ('#containers', '#peers', '#cost'):
                 expect(page.locator(selector)).to_be_hidden()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             page.route('**/api/state?view=pet', stale_host)
-            page.click('nav a[href="#pet"]')
+            page.click('header nav a[href="#pet"]')
             expect(page.locator('#warning')).to_contain_text('Host readings unavailable or stale')
             expect(page.locator('#warning')).to_contain_text('D: drive failure predicted (awaiting reading)')
             expect(page.locator('#eyebrow')).to_contain_text('UPTIME UNKNOWN')
@@ -289,7 +362,10 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             page.reload()
             expect(page.locator('#live')).to_contain_text('Connected')
             expect(page.locator('#warning')).to_be_hidden()
-            assert all(method == 'GET' and '/api/diagnostics' not in path for method, path in requests)
+            for route in ('diagnostics', 'event-history', 'config-validation'):
+                assert page.request.get(url + '/api/' + route).status == 403
+            assert all(method == 'GET' and not any('/api/' + route in path for route in
+                       ('diagnostics', 'event-history', 'config-validation')) for method, path in requests)
             assert not errors, errors
             print('Authenticated mobile viewer passed.')
         finally:

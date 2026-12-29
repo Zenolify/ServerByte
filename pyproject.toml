@@ -1,10 +1,11 @@
 [project]
 name = "serverbyte"
-version = "0.1.0"
+version = "0.2.0"
 requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
+push = ["cryptography>=46.0.5"]
 mcp = ["mcp==1.30.0"]
 
 [tool.uv]

@@ -34,10 +34,9 @@ class NoRedirect(request.HTTPRedirectHandler):
         return None
 
 
-def check():
-    current = installed_version()
+def metadata(url=RELEASE_API):
     client = request.build_opener(request.ProxyHandler({}), NoRedirect())
-    req = request.Request(RELEASE_API, headers={
+    req = request.Request(url, headers={
         'Accept': 'application/vnd.github+json',
         'User-Agent': 'ServerByte-Windows-Update-Check',
     })
@@ -48,5 +47,11 @@ def check():
     data = json.loads(raw)
     if not isinstance(data, dict) or data.get('draft') is not False or data.get('prerelease') is not False:
         raise ValueError('Stable release unavailable')
-    latest = version(data.get('tag_name'))
+    version(data.get('tag_name'))
+    return data
+
+
+def check():
+    current = installed_version()
+    latest = version(metadata().get('tag_name'))
     return '.'.join(map(str, latest)) if latest > current else None

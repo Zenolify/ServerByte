@@ -1,0 +1,64 @@
+#admin-tools {
+  margin-block: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line, #557085);
+  border-radius: .75rem;
+}
+
+#admin-tools summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: .3rem;
+}
+
+.admin-tools-content {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: .75rem 1.5rem;
+}
+
+.admin-tools-content > p:first-child {
+  grid-column: 1 / -1;
+}
+
+.admin-tools-form {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: .6rem;
+  padding: .5rem 0 1rem;
+}
+
+.admin-tools-form label {
+  display: grid;
+  gap: .2rem;
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.admin-tools-form input,
+.admin-tools-form select {
+  width: 100%;
+  min-width: 0;
+}
+
+.admin-tools-content ul {
+  list-style: none;
+  padding: 0;
+}
+
+.admin-tools-content li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin-block: .5rem;
+}
+
+.admin-tools-content li > span {
+  flex: 1 1 10rem;
+}
+
+.admin-tools-content > div > button {
+  margin: 0 .4rem .4rem 0;
+}

@@ -3,16 +3,17 @@ on:
   push:
     branches: [feature/home-companion]
   pull_request:
-    branches: [main]
+    branches: [main, review/sb-five]
 permissions:
   contents: read
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 6
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,3 +30,5 @@ jobs:
           python -m pip install playwright
           python -m playwright install chromium
           python tests/browser.py
+          python tests/browser_mobile.py
+          python tests/browser_companion.py

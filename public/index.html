@@ -4,18 +4,31 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ServerByte · Home server</title>
 <link rel="stylesheet" href="/style.css">
-<script defer src="/scene.js"></script><script defer src="/app.js"></script>
+<link rel="stylesheet" href="/companion.css">
+<link rel="stylesheet" href="/dashboard.css">
+<meta name="theme-color" content="#172f40">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="/diagnostics.css">
+<link rel="stylesheet" href="/admin-tools.css">
+<link rel="stylesheet" href="/mobile.css">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script defer src="/scene.js"></script><script defer src="/companion.js"></script><script defer src="/diagnostics.js"></script>
+<script defer src="/admin-tools.js"></script><script defer src="/reports.js"></script><script defer src="/dashboard.js"></script><script defer src="/app.js"></script><script defer src="/mobile.js"></script>
 </head>
 <body>
 <header><div class="wrap bar">
 <a class="brand" href="#dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1v22M2 6l20 12M2 18L22 6M8 3l4 4 4-4M8 21l4-4 4 4M2 11l5-2-1-5M22 11l-5-2 1-5M2 13l5 2-1 5M22 13l-5 2 1 5"/></svg>ServerByte</a>
-<nav aria-label="Main navigation"><a href="#dashboard">Dashboard</a><a href="#pet">Companion</a><a href="#monitor">Monitor</a><a href="#developer" data-admin>Developer</a></nav>
+<nav aria-label="Main navigation"><a href="#dashboard">Dashboard</a><a href="#pet">Companion</a><a href="#monitor">Monitor</a><a href="#diagnostics" data-admin>Diagnostics</a></nav>
 <div class="tools"><button id="notifications" aria-haspopup="dialog">Notifications <span id="notification-count" hidden></span></button><button class="limits" id="settings" data-admin>Settings</button><button id="logout" hidden>Sign out</button><span id="viewer" class="tag" hidden>Read-only</span><span id="live" class="tag">Connecting</span></div>
 </div></header>
 <main class="wrap">
 <div id="warning" role="alert" hidden></div>
 <section id="dashboard">
 <div class="line title dashboard-title"><div><h1 id="server-name">Home server</h1><p id="server-description" hidden></p></div><div class="tools"><button id="layout" aria-haspopup="dialog">Edit layout</button><button class="limits" data-admin>Edit server</button></div></div>
+<section id="quick-access" aria-label="Pinned services" data-admin hidden>
+<h2>Shortcuts</h2><div id="quick-links"></div>
+</section>
 <div id="dashboard-widgets">
 <article data-widget="overview" data-wide="true" class="server-overview">
 <div class="server-identity">
@@ -32,18 +45,25 @@
 </article>
 <article data-widget="resources" data-wide="true"><div class="line"><h2>Resources</h2><a href="#monitor">Open monitor →</a></div><div id="dashboard-resources" class="dashboard-metrics"></div></article>
 <article data-widget="services" data-wide="true"><div class="line"><h2>Services</h2><a href="#monitor">Check history →</a></div><div id="dashboard-services" class="dashboard-services"><p>Waiting for service checks.</p></div></article>
+<article data-widget="peers" data-wide="true" data-admin hidden><div class="line"><h2>Multi-server overview</h2><a href="#monitor">Open monitor →</a></div><div id="dashboard-peers" class="peer-grid"></div><p id="dashboard-no-peers" hidden>No other servers configured.</p></article>
+<article data-widget="note" data-wide="false" hidden><h2>Personal note</h2><p id="dashboard-note"></p></article>
 </div>
+<section id="admin-tools" data-admin hidden></section>
 </section>
 <section id="pet" hidden>
 <div class="line title"><div><small id="eyebrow">HOME SERVER</small><h1 id="greeting">Meeting your companion…</h1></div>
 <div class="tools" data-admin><select id="theme" aria-label="Scene">
-<option value="winter">Winter village</option><option value="spring">Cherry blossom</option><option value="summer">Summer coast</option><option value="autumn">Autumn woods</option><option value="city">Neon city</option></select>
+<option value="winter">Winter village</option><option value="spring">Cherry blossom</option><option value="summer">Summer coast</option><option value="autumn">Autumn woods</option><option value="city">Neon city</option><option value="orbit">Lunar outpost</option><option value="cavern">Crystal cavern</option></select>
 <button id="edit">Customise</button></div></div>
 <div id="world">
 <canvas id="scene" width="400" height="148" role="img" aria-label="Animated server companion"></canvas>
-<div class="overlay"><button id="light" title="Cycle daylight">Auto light</button><button id="weather" aria-pressed="false" title="Toggle scene animation and weather">Motion off</button><button id="full">Full screen</button></div>
+<div class="overlay"><button id="light" title="Cycle daylight">Auto light</button><button id="weather" aria-pressed="false" title="Toggle scene weather">Weather off</button><button id="full">Full screen</button></div>
 <button id="poke" aria-label="Pet your companion" data-admin></button>
 <div class="caption"><b id="mood"></b><span id="level"></span></div>
+</div>
+<div class="tools companion-controls">
+<label for="companion-motion">Motion <select id="companion-motion"><option value="auto">Follow system</option><option value="low">Low resource</option></select></label>
+<button id="float-companion" type="button">Float companion</button>
 </div>
 <div id="cards" class="grid"></div>
 <div class="pair" id="companion-panels"><article><div class="line"><h2>Services</h2><a href="#monitor">Details →</a></div><div id="services"></div></article>
@@ -59,23 +79,74 @@
 <article id="trend-panel"><h2>Usage &amp; trends</h2><div id="trend"></div></article>
 <article id="system-details" data-admin hidden><h2>Local hardware</h2><div id="sensors"></div></article>
 <article id="history-availability"><h2>Availability</h2><div id="availability"></div></article>
-<article data-admin><div class="line"><h2>Containers</h2><span id="docker"></span></div><div id="containers"></div></article>
-<div class="pair" data-admin><article><h2>Power estimate</h2><p id="cost"></p><button class="limits">Edit estimates</button></article><article><h2>Other servers</h2><div id="peers"></div></article></div>
+<article id="container-panel" data-admin hidden><div class="line"><h2>Containers</h2><span id="docker"></span></div><div id="containers"></div></article>
+<div id="monitor-extras" data-admin><article><h2>Power estimate</h2><p id="cost"></p></article><article id="peer-panel" hidden><h2>Other servers</h2><div id="peers"></div></article></div>
 </section>
-<section id="developer" data-admin hidden>
-<div class="line title"><h1>Developer</h1><div class="tools"><button class="limits">Alert limits</button><a class="button" href="/api/report" download="serverbyte-report.json">Download diagnostics ↓</a></div></div>
-<article><div class="line"><h2>Recovery</h2><span id="checked"></span></div><p>Three failed checks open an incident. Two passing checks close it. Set container permissions locally in home.json.</p><div id="actions"></div></article>
+<section id="diagnostics" data-admin hidden>
+<div class="line title"><h1>Diagnostics</h1><a class="button" href="/api/report" download="serverbyte-report.json">Download diagnostics ↓</a></div>
+<nav class="diagnostics-nav" aria-label="Diagnostics">
+<a href="#diagnostics" data-diagnostics-tab="system">System</a>
+<a href="#diagnostics/services" data-diagnostics-tab="services">Services</a>
+<a href="#diagnostics/incidents" data-diagnostics-tab="incidents">Incidents</a>
+<a href="#diagnostics/recovery" data-diagnostics-tab="recovery">Recovery</a>
+<a href="#diagnostics/logs" data-diagnostics-tab="logs">Logs</a>
+</nav>
+<div id="diagnostics-system" data-diagnostics-panel="system">
 <div class="pair">
-<article><h2>Daily report</h2><p id="daily"></p><form id="ask"><input aria-label="Question" name="question" maxlength="500" placeholder="Why is my server slow?"><button class="primary">Ask</button></form><p id="answer" role="status"></p></article>
-<article><h2>Diary worker</h2><p id="worker"></p><button id="demo">Simulate overload</button><p>Runs three test reports in an isolated queue. Your services keep running.</p><div id="queue"></div><p id="trigger"></p><a id="reportLink" href="/api/diagnostic-report" download="simulation.json" hidden>Download simulation results ↓</a></article>
+<article><h2>Host status</h2><div id="diagnostics-host"></div></article>
+<article><h2>Configuration</h2><p>Check the saved configuration before restarting ServerByte.</p><a class="button" href="#diagnostics/configuration">Validate configuration</a></article>
 </div>
-<article id="security-panel" hidden><h2>Sign-in activity</h2><p>Latest 64 browser events since startup</p><div id="security-list"></div></article>
-<article><div class="line"><h2>Event log</h2><select id="filter" aria-label="Log filter"><option value="all">All events</option><option value="home">Host &amp; services</option><option value="pet">Worker &amp; demo</option></select></div><div id="events"></div></article>
+<article id="diagnostics-hardware" hidden><h2>Local hardware</h2><div id="diagnostics-sensors"></div></article>
+<article><h2>Daily report</h2><p id="daily"></p><button id="current-report">Generate current report</button><p id="current-report-result" role="status" hidden></p></article>
+</div>
+<div id="diagnostics-services" data-diagnostics-panel="services" hidden>
+<article><div class="line"><h2>Service checks</h2><span id="checked"></span></div><div id="diagnostics-checks"></div></article>
+</div>
+<div id="diagnostics-incidents" data-diagnostics-panel="incidents" hidden>
+<article><h2>Open incidents</h2><div id="open-incidents"></div></article>
+<article id="resolved-panel" hidden><h2>Recent outages</h2><div id="resolved-incidents"></div></article>
+</div>
+<div id="diagnostics-recovery" data-diagnostics-panel="recovery" hidden>
+<article><h2>Service recovery</h2><p>Three failed checks open an incident. Two passing checks close it.</p><div id="actions"></div></article>
+<article><h2>Diary worker</h2><p id="worker-state"></p><p id="trigger" hidden></p></article>
+<details id="advanced-diagnostics">
+<summary>Advanced settings</summary>
+<article id="local-ai" hidden><h2>Experimental local AI</h2><form id="ask"><label>Question<input name="question" maxlength="500" placeholder="Why is my server slow?" required></label><button class="primary">Ask local AI</button></form><p id="answer" role="status" hidden></p></article>
+<article><h2>Overload simulation</h2><p>Runs three test reports in an isolated diary queue while service monitoring continues.</p><button id="demo">Simulate overload</button><p id="worker"></p><div id="queue" hidden></div><a id="reportLink" href="/api/diagnostic-report" download="simulation.json" hidden>Download simulation results ↓</a></article>
+</details>
+</div>
+<div id="diagnostics-logs" data-diagnostics-panel="logs" hidden>
+<article><h2>Event history</h2>
+<form id="event-filters">
+<label>Search events<input id="event-search" type="search" maxlength="120"></label>
+<label>Source<select id="filter"><option value="all">All events</option><option value="home">Host &amp; services</option><option value="worker">Worker &amp; simulation</option><option value="security" hidden>Sign-in activity</option></select></label>
+<button>Search</button>
+</form>
+<p id="event-retention">Worker and sign-in events are kept since ServerByte started.</p>
+<div id="events"></div>
+<div class="line event-pagination"><button id="newer-events" disabled>Newer events</button><span id="event-page" role="status"></span><button id="older-events" disabled>Older events</button></div>
+</article>
+</div>
+<div id="diagnostics-configuration" data-diagnostics-panel="configuration" hidden>
+<article><h2>Configuration validation</h2><p>Checks the saved settings file and reports its service and peer counts. Restart ServerByte to apply edits.</p><p id="configuration-result" role="status"></p><div class="tools"><button id="validate-configuration">Check again</button><a href="#diagnostics">Back to System</a></div></article>
+</div>
 </section>
 <footer>ServerByte <span id="system"></span> · Private home monitor</footer>
 </main>
 <dialog id="notification-panel" aria-labelledby="notification-title"><div class="line"><h2 id="notification-title">Notifications</h2><form method="dialog"><button>Close</button></form></div><div id="notification-list"><p>Waiting for readings.</p></div></dialog>
-<dialog id="layout-panel" aria-labelledby="layout-title"><div class="line"><h2 id="layout-title">Dashboard layout</h2><form method="dialog"><button>Done</button></form></div><p>Changes are saved in this browser.</p><div id="widget-controls"></div><button id="reset-layout">Reset layout</button></dialog>
+<dialog id="layout-panel" aria-labelledby="layout-title">
+<div class="line"><h2 id="layout-title">Edit dashboard</h2><form method="dialog"><button>Done</button></form></div>
+<p>Changes are saved in this browser.</p>
+<label class="dashboard-theme-control">Theme<select id="dashboard-theme"><option value="scene">Match companion scene</option><option value="glacier">Glacier</option><option value="forest">Forest</option><option value="violet">Violet</option><option value="midnight">Midnight</option></select></label>
+<h3>Widgets</h3>
+<p>Drag a handle or use the move buttons to reorder.</p>
+<div id="widget-controls"></div>
+<details class="dashboard-edit-details"><summary>Edit personal note</summary><label>Note text<textarea id="edit-dashboard-note" rows="3" maxlength="500"></textarea></label></details>
+<details class="dashboard-edit-details" id="dashboard-icon-settings" hidden><summary>Service icons</summary><div class="dashboard-icon-options">
+<label>Service<select id="dashboard-icon-service"></select></label><label>Icon<select id="dashboard-icon"><option value="auto">Automatic</option></select></label>
+</div></details>
+<button id="reset-layout">Reset layout</button>
+</dialog>
 <dialog id="preferences" data-admin><form id="prefs">
 <h2>Server settings</h2>
 <div class="pair">

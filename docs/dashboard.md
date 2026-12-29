@@ -2,7 +2,13 @@
 
 Open **Settings** as a local administrator. Give the server a name, choose a small desktop or tower illustration and enter optional location and hardware labels. For example, use “Media PC”, “Study” and “OptiPlex 3040 SFF · Core i3 · 12 GB”. Avoid identifying addresses. Viewers see the server name and case style only. Labels are manual. ServerByte does not look up your IP location or upload a photo.
 
-**Edit layout** moves, hides and resizes the overview, resources and services panels. This browser stores only layout choices. Reset restores the original order. **Notifications** gathers current warnings and failed checks. The score subtracts ten for each resource over its threshold and up to thirty for failed checks. It is a summary, not a guarantee. Check warnings individually, especially when services are paused or have no evidence.
+**Edit layout** moves, hides and resizes dashboard widgets. Drag a handle beside a widget name or use **Move up** and **Move down**. **Reset layout** restores the original widgets, order and sizes. You can choose a dashboard theme or match the companion scene.
+
+Add **Personal note** for a short reminder and enter its text under **Edit personal note**. The note, layout, theme and chosen service icons are stored in this browser. Anyone who uses the same browser profile can see the note. Under **Service icons**, choose an icon for a service or select **Automatic**. The icon appears on its dashboard card and pinned shortcut.
+
+Administrators can add **Multi-server overview** to see CPU, memory, disk and online checks for the local host and configured peers. Unreachable peers are marked **Unavailable**. The widget uses the same cached peer summaries as Monitor.
+
+**Notifications** gathers current warnings and failed checks. The score subtracts ten for each resource over its threshold and up to thirty for failed checks. It is a summary, not a guarantee. Check warnings individually, especially when services are paused or have no evidence.
 
 ## Local services
 
@@ -32,3 +38,7 @@ The data-volume forecast fits a line to hourly free-space averages over the late
 Set top-level `"processStats": true` and/or `"cpuTemperature": true` to enable optional local administrator readings. Both default off. With an available **psutil** package, the monitor samples at most 1,024 processes roughly every 30 seconds. It displays the top five working sets and CPU shares across logical processors. CPU requires two samples. Command lines, paths and usernames are never requested. Process names may be sensitive. Readings expire after 90 seconds.
 
 CPU sensors vary. Supported psutil groups include coretemp and k10temp. On Windows an existing trusted sensor exporter can provide `.data/status/cpu-temperature.json` under the configured data folder, with numeric `celsius` and `updated` (Unix seconds). Reports older than 60 seconds or dated in the future are ignored. No driver or exporter is installed. Unsupported readings stay unavailable.
+
+## Home shortcuts
+
+On the local admin dashboard, choose **Pin to home** on a service card that has an **Open service** link. Pinned links appear under **Shortcuts** above the widgets. Use **Unpin** in either place to remove one. This browser saves only the selected service names. Each refresh uses the current allowed launch URL from the server. A renamed or removed service loses its visible shortcut. Read-only viewers cannot see or pin launch links.
