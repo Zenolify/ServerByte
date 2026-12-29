@@ -3,7 +3,7 @@ on:
   push:
     branches: [feature/home-companion]
   pull_request:
-    branches: [main, review/sb-five, review/serverbyte-v2-6-9]
+    branches: [main, review/sb-five, review/serverbyte-v2-6-9, review/serverbyte-031]
 permissions:
   contents: read
 jobs:
