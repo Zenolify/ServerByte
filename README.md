@@ -41,7 +41,7 @@ See [guided private sign-in, authenticator codes and security history](docs/secu
 | **Dashboard** | [Personalise the server, layout and service cards](docs/dashboard.md). Check the health score and notifications. |
 | **Companion** | Check CPU, memory and storage at a glance. Name the companion, choose one of five scenes and unlock accessories. |
 | **Monitor** | Select **Live · 1 min** for a rolling minute of CPU, memory, storage use and network traffic. Compare 5 minutes, 15 minutes, 1 hour, 24 hours, 7 days or 30 days of readings. See service response times, observed outages, network traffic and optional Docker inventory. |
-| **Developer** | Review incidents and daily reports, download diagnostics or simulate an overload in an isolated diary queue. |
+| **Diagnostics** | Validate saved configuration, review service checks and incidents, and search event history. Download a report or run an isolated overload simulation from Recovery → Advanced settings. |
 
 Live graphs refresh every two seconds while visible. The first minute can be sparse because idle network samples are 15 seconds apart. Missing readings leave gaps. Service checks keep their configured intervals. Select a longer range to see availability.
 

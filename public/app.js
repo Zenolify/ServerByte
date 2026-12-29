@@ -7,7 +7,7 @@ const age=n=>n>=86400?Math.floor(n/86400)+'d '+Math.floor(n/3600%24)+'h':n>=3600
 const time=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
 const row=(title,info,end='')=>'<div class="row"><div><b>'+esc(title)+'</b><div class="sub">'+esc(info)+'</div></div>'+end+'</div>'
 const tag=(s,cls='')=>'<span class="tag '+cls+'">'+esc(s)+'</span>'
-let state, days=1, page, diagnostic, toastTimer, refreshTimer, chartTimer, failures=0
+let state, days=1, page, toastTimer, refreshTimer, chartTimer, failures=0
 let requestId=0, currentRequest, activeChart
 const fragments=new Map()
 function update(id,html){
@@ -298,43 +298,23 @@ function render(){
     }
     update('checks',services.map(([n,i])=>row(n,serviceDetails(i),serviceStatus(i))).join('')||'<p>No checks configured.</p>')
     if(!s.readOnly){
+      const containerRows=Object.entries(s.containers)
+      const peerRows=Object.entries(s.peers)
+      $('container-panel').hidden=!containerRows.length && !services.some(([,item])=>item.policy!=='observe')
+      $('peer-panel').hidden=!peerRows.length
       $('docker').textContent=s.docker
-      update('containers',Object.entries(s.containers).map(([n,i])=>row(n,[i.status,i.cpu&&'CPU '+i.cpu,i.memory&&'RAM '+i.memory,i.network&&'Net '+i.network].filter(Boolean).join(' · '),tag(i.state,i.state==='running'?'good':''))).join('')||'<p>No container readings.</p>')
-      update('peers',Object.entries(s.peers).map(([n,i])=>row(n,i?'CPU '+pct(i.cpu)+' · RAM '+pct(i.ram)+' · Disk '+pct(i.disk)+' · '+i.services+' online':'Unavailable')).join('')||'<p>Add local forwarded ports in home.json to monitor other servers.</p>')
+      update('containers',containerRows.map(([n,i])=>row(n,[i.status,i.cpu&&'CPU '+i.cpu,i.memory&&'RAM '+i.memory,i.network&&'Net '+i.network].filter(Boolean).join(' · '),tag(i.state,i.state==='running'?'good':''))).join(''))
+      update('peers',peerRows.map(([n,i])=>row(n,i?'CPU '+pct(i.cpu)+' · RAM '+pct(i.ram)+' · Disk '+pct(i.disk)+' · '+i.services+' online':'Unavailable')).join(''))
       const kwh=o.watts*168/1000
       $('cost').textContent=o.watts&&o.tariff?kwh.toFixed(2)+' kWh · £'+(kwh*o.tariff/100).toFixed(2)+' per week at '+o.watts+' W and '+o.tariff+'p/kWh.':'Enter average power and your tariff for a weekly estimate.'
     }
   }
-  if(page==='developer'){
-    $('security-panel').hidden=!s.securityEvents
-    update('security-list',(s.securityEvents||[]).map(e=>row(e.event.replaceAll('-',' '),e.scope+' · '+(e.role||'—'),esc(new Date(e.at*1000).toLocaleString()))).join('')||'<p>No browser events yet.</p>')
-    $('checked').textContent=s.lastCheck?'Checked '+time(s.lastCheck*1000):'Starting'
-    let actions=services.map(([n,i])=>{
-      const r=i.incident
-      const cooldown=Math.max(0,Math.ceil((r.until||0)-Date.now()/1000))
-      return row(n+' · '+i.policy,details(i)+(r.since?' · '+r.fails+' failures · '+r.attempts+'/2 attempts':'')+(cooldown?' · wait '+age(cooldown):''),i.eligible?'<button data-recover="'+esc(n)+'">Review recovery</button>':tag(i.busy?'Working':r.since?'Incident':i.ok?'Online':'Checking'))
-    }).join('')
-    if($('actions').innerHTML!==actions)$('actions').innerHTML=actions
-    $('daily').textContent=s.daily?s.daily.join(' · '):'Collecting first samples…'
-    $('ask').elements.question.hidden=!s.model
-    $('ask').querySelector('button').textContent=s.model?'Ask local AI':'Generate current report'
-    $('demo').disabled=s.demo.active
-    $('worker').textContent=s.recovery.message+' Demo '+s.demo.status+' · '+s.demo.queued+' queued.'
-    update('queue',s.demo.completed.map(i=>row(i.job,i.result)).join(''))
-    $('reportLink').hidden=!diagnostic?.reportAvailable
-    $('trigger').textContent=diagnostic?.trigger?.status&&diagnostic.trigger.status!=='disabled'?'Trigger.dev · '+diagnostic.trigger.status+' '+(diagnostic.trigger.summary||''):''
-    renderEvents()
-  }
-}
-function renderEvents(){
-  const filter=$('filter').value
-  const all=filter==='pet'?[]:(state?.events||[]).map(([t,...a])=>[t*1000,...a])
-  if(filter!=='home')for(const e of diagnostic?.events||[])all.push([Date.parse(e.time),e.source,e.title,e.detail])
-  update('events',all.sort((a,b)=>b[0]-a[0]).map(([t,n,title,d])=>row(n+' · '+title,d,'<time>'+new Date(t).toLocaleString()+'</time>')).join('')||'<p>No matching events yet.</p>')
 }
 function renderSystem(info){
   $('system-details').hidden=!info
-  if(!info){update('sensors','');return}
+  update('sensors',info?hardwareRows(info):'')
+}
+function hardwareRows(info){
   let text=row('Logical processors',info.cores??'Unavailable','')
   if(info.tempEnabled)text+=row('CPU temperature','Hottest supported sensor',info.temperature==null?'Unavailable':esc(info.temperature)+' °C')
   if(info.processEnabled){
@@ -344,7 +324,7 @@ function renderSystem(info){
       text+=info.top[metric].map(p=>row(p.name,'',metric==='cpu'?pct(p.cpu):bytes(p.memory))).join('')
     }
   }
-  update('sensors',text)
+  return text
 }
 function renderTrends(data){
   if(!data){update('trend','<p>Usage unavailable</p>');return}
@@ -420,15 +400,16 @@ async function refresh(){
     $('logout').hidden=!next.browserLogin
     $('viewer').hidden=!next.readOnly
     if(next.readOnly && $('preferences').open)$('preferences').close()
-    if(next.readOnly && view==='developer'){
+    if(next.readOnly && view==='diagnostics'){
       navigate()
       return
     }
-    const diagnostics=view==='developer'?await api('diagnostics',null,controller.signal):null
+    const diagnostics=view==='diagnostics'?await api('diagnostics',null,controller.signal):null
     if(id!==requestId)return
     state=next
-    diagnostic=diagnostics
     render()
+    if(view==='diagnostics')renderDiagnostics(next, diagnostics)
+    window.dispatchEvent(new Event('serverbyte:connected'))
     if(location.hash==='#settings'){
       window.history.replaceState(null,'','#dashboard')
       if(next.readOnly)toast('Settings require local administrator access.')
@@ -446,12 +427,13 @@ async function refresh(){
     $('score-ring').style.setProperty('--score', '0%')
     $('health-message').textContent='Waiting for fresh readings.'
     renderNotifications(['Connection to ServerByte lost.'])
+    window.dispatchEvent(new Event('serverbyte:disconnected'))
   }finally{
     clearTimeout(timeout)
     if(id===requestId && !document.hidden){
       let normal=5000
       if(view==='monitor')normal=state?.docker==='Checking'?2000:15000
-      if(view==='developer' && state?.demo?.active)normal=1000
+      if(view==='diagnostics' && state?.demo?.active)normal=1000
       refreshTimer=setTimeout(refresh,failures?Math.min(60000,5000*2**failures):normal)
     }
   }
@@ -464,19 +446,26 @@ function syncView(){
   refresh()
 }
 function navigate(){
-  page=['pet','monitor','developer'].includes(location.hash.slice(1))?location.hash.slice(1):'dashboard'
-  if(page==='developer' && document.body.dataset.access==='viewer'){
+  const [route, tab]=location.hash.slice(1).split('/')
+  if(route==='developer')window.history.replaceState(null,'','#diagnostics')
+  const nextPage=route==='developer'?'diagnostics':['pet','monitor','diagnostics'].includes(route)?route:'dashboard'
+  const previousPage=page
+  page=nextPage
+  if(page==='diagnostics' && document.body.dataset.access==='viewer'){
     window.history.replaceState(null,'','#dashboard')
     page='dashboard'
   }
-  document.querySelectorAll('main section').forEach(s=>s.hidden=s.id!==page)
-  document.querySelectorAll('nav a').forEach(a=>{
+  document.querySelectorAll('main > section').forEach(s=>s.hidden=s.id!==page)
+  document.querySelectorAll('header nav a').forEach(a=>{
     const active=a.hash==='#'+page
     a.classList.toggle('active',active)
     if(active)a.setAttribute('aria-current','page')
     else a.removeAttribute('aria-current')
   })
-  syncView()
+  if(page==='diagnostics')showDiagnostics(tab)
+  else if(previousPage==='diagnostics')leaveDiagnostics()
+  if(page!==previousPage)syncView()
+  else if(location.hash==='#settings' || !state)refresh()
   window.scrollTo(0,0)
 }
 async function submit(path,body={}){
@@ -497,7 +486,6 @@ $('period').onclick=e=>{
 }
 $('theme').onchange=e=>submit('settings',{theme:e.target.value})
 $('poke').onclick=()=>{scene.pat();submit('poke')}
-$('demo').onclick=()=>submit('demo')
 $('light').onclick=e=>e.target.textContent=scene.daylight()
 $('weather').onclick=e=>{
   const on=scene.weather()
@@ -509,17 +497,6 @@ $('full').onclick=async()=>{
   catch{toast('Full screen is unavailable in this browser.')}
 }
 document.onfullscreenchange=()=>$('full').textContent=document.fullscreenElement?'Exit':'Full screen'
-$('filter').onchange=renderEvents
-$('actions').onclick=event=>{
-  const name=event.target.dataset.recover
-  if(name&&confirm('Start the stopped container or restart the running container for '+name+'? Active sessions may be interrupted.'))submit('recover',{name,confirm:true})
-}
-$('ask').onsubmit=async e=>{
-  e.preventDefault()
-  $('answer').textContent='Preparing report…'
-  const result=await submit('ask',{question:$('ask').elements.question.value||'Summarise server health.'})
-  $('answer').textContent=result?.message||'Report unavailable.'
-}
 function prefs(){
   if(!state || document.body.dataset.access!=='admin')return
   const fields=$('prefs').elements
@@ -548,4 +525,5 @@ $('logout').onclick=async()=>{
 window.onhashchange=navigate
 document.addEventListener('visibilitychange',syncView)
 renderLayout()
+initDiagnostics()
 navigate()

@@ -183,7 +183,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.route('**/api/state?view=monitor', lambda route: monitor_fixture(route, second_drive))
         for width in (1440, 375):
             page.set_viewport_size({'width': width, 'height': 840})
-            for view in ('dashboard', 'pet', 'monitor', 'developer'):
+            for view in ('dashboard', 'pet', 'monitor', 'diagnostics'):
                 page.click(f'nav a[href="#{view}"]')
                 expect(page.locator('#' + view)).to_be_visible()
                 if view == 'dashboard':
@@ -233,10 +233,30 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width, view)
             second_drive.update(free=250_000_000_000, total=1_000_000_000_000, disk=1,
                                 temperatureC=None, failurePredicted=None)
+        page.goto(url + '/developer/')
+        expect(page).to_have_url(url + '/#diagnostics')
+        page.get_by_role('link', name='Validate configuration').click()
+        expect(page.locator('#configuration-result')).to_contain_text('Saved configuration is valid')
+        config.write_text('{ invalid')
+        page.click('#validate-configuration')
+        expect(page.locator('#configuration-result')).to_contain_text('Invalid JSON at line 1')
+        config.write_text(json.dumps({'services': {}}))
+        for tab in ('services', 'incidents', 'logs', 'recovery'):
+            page.click(f'[data-diagnostics-tab="{tab}"]')
+            expect(page.locator(f'#diagnostics-{tab}')).to_be_visible()
+        expect(page.locator('#local-ai')).to_be_hidden()
+        page.locator('#advanced-diagnostics summary').click()
         page.click('#demo')
         expect(page.locator('#worker')).to_contain_text('paused', timeout=7000)
         expect(page.locator('#worker')).to_contain_text('finished', timeout=16000)
         expect(page.locator('#queue .row')).to_have_count(3)
+        page.click('[data-diagnostics-tab="logs"]')
+        page.select_option('#filter', 'worker')
+        page.fill('#event-search', 'reports finished')
+        expect(page.locator('#events .row')).to_have_count(1)
+        expect(page.locator('#events')).to_contain_text('All three reports finished')
+        page.select_option('#filter', 'home')
+        expect(page.locator('#events')).to_contain_text('No matching events')
         assert page.request.post(url + '/api/demo').status == 403
         assert page.request.get(url + '/api/report').status == 200
         assert not errors, errors
@@ -270,7 +290,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             page.unroute('**/api/state?view=dashboard', dashboard_data)
             page.click('nav a[href="#pet"]')
             expect(page.locator('#greeting')).to_contain_text('Frost')
-            for selector in ('#settings', '#poke', '#edit', '#theme', '#developer', 'nav a[href="#developer"]'):
+            for selector in ('#settings', '#poke', '#edit', '#theme', '#diagnostics', 'nav a[href="#diagnostics"]'):
                 expect(page.locator(selector)).to_be_hidden()
             page.click('nav a[href="#monitor"]')
             expect(page.locator('#charts svg')).to_have_count(4)
@@ -289,7 +309,10 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             page.reload()
             expect(page.locator('#live')).to_contain_text('Connected')
             expect(page.locator('#warning')).to_be_hidden()
-            assert all(method == 'GET' and '/api/diagnostics' not in path for method, path in requests)
+            for route in ('diagnostics', 'event-history', 'config-validation'):
+                assert page.request.get(url + '/api/' + route).status == 403
+            assert all(method == 'GET' and not any('/api/' + route in path for route in
+                       ('diagnostics', 'event-history', 'config-validation')) for method, path in requests)
             assert not errors, errors
             print('Authenticated mobile viewer passed.')
         finally:
