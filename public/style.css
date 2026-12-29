@@ -127,3 +127,13 @@ button,.button,select{padding:9px 10px;font-size:13px}
   .server-identity,.health-panel{gap:12px}
   .dashboard-metrics{grid-template-columns:1fr}
 }
+
+#quick-access{margin-bottom:20px}
+#quick-access h2{font-size:16px;margin:0 0 8px}
+#quick-links,.pinned-service,.service-links{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.service-links{margin-top:auto;padding-top:6px}
+#quick-links .pinned-service{min-width:0;max-width:100%;gap:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:white}
+#quick-links .button,#quick-links button{border:0;border-radius:0;overflow-wrap:anywhere}
+#quick-links .button{color:var(--blue)}
+#quick-links button{border-left:1px solid var(--line);color:var(--muted);font-size:13px}
+#quick-links :focus-visible{outline:2px solid var(--blue);outline-offset:-3px}

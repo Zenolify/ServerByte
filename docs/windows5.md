@@ -47,3 +47,13 @@ Build and test in a disposable Windows account using an empty settings directory
 Exit, reinstall, and uninstall in the fixture account while verifying the exact bytes of `home.json`, its backups and a sample history file. Confirm the install never selects an app to monitor on the user's behalf. Test on a machine without Python on PATH to confirm the bundle is self-contained. Native notification presentation, packaged launch and the installer lifecycle require these Windows steps.
 
 On a disposable Windows test machine, select the boot option and verify automatic startup after reboot before any interactive sign-in. After signing in, check that the read-only history covers the minutes before sign-in. Verify that mutation endpoints reject requests, port 8010 is reachable only on loopback, and the service can stop and start from **Services**. As a standard user, verify that you cannot edit the packaged executable, its bundled files or service history. Verify that upgrades preserve the service mode and its history, and that deselecting the boot option or uninstalling removes service registration while retaining both data directories.
+
+## Desktop shortcuts and publisher identity
+
+In the installer, choose **ServerByte** and/or **ServerByte Setup** under **Desktop shortcuts for all users**. Both options start unchecked, independently of boot monitoring. ServerByte launches the desktop app or its first-run wizard. Setup opens the wizard directly. The Start menu entries remain available.
+
+CI creates unsigned test builds. A checksum can establish a match with the build output. It cannot establish a verified publisher.
+
+For a privately controlled signing build, provide Build-Windows.ps1 with both `-SigningThumbprint` and `-TimestampUrl`. Use the thumbprint of a publicly trusted code-signing certificate available to SignTool through the current user's Personal store and the certificate issuer's RFC 3161 URL. Use the Windows SDK's SignTool on PATH or supply `-SignTool`. Keep the private key on the signing machine or its managed key provider. Never put credentials or a private key in the repository.
+
+The build signs and verifies ServerByte.exe before packaging and the installer before checksumming. Verification failure stops the build. The certificate thumbprint selects the signer. File and timestamp digests use SHA-256. The unsigned CI workflow and its prepare_release.py manifest are for unsigned artifacts only. Keep signed builds separate. Do not distribute build output from a failed run.

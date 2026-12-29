@@ -1,7 +1,10 @@
 param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [string]$Python = "python",
-    [string]$Iscc = "ISCC.exe"
+    [string]$Iscc = "ISCC.exe",
+    [string]$SigningThumbprint,
+    [string]$TimestampUrl,
+    [string]$SignTool = "signtool.exe"
 )
 
 $ErrorActionPreference = "Stop"
@@ -12,6 +15,28 @@ if (Test-Path -LiteralPath $output) {
 }
 $null = Get-Command $Python
 $null = Get-Command $Iscc
+
+# Signing is opt-in and uses the current user's Windows certificate store.
+$signBuild = $PSBoundParameters.ContainsKey('SigningThumbprint') -or $PSBoundParameters.ContainsKey('TimestampUrl')
+if ($signBuild) {
+    if ($SigningThumbprint -notmatch '^[A-Fa-f0-9]{40}$' -or
+        -not [Uri]::IsWellFormedUriString($TimestampUrl, [UriKind]::Absolute) -or
+        ([Uri]$TimestampUrl).Scheme -notin @('https','http')) {
+        throw "Provide a certificate thumbprint and your issuer's RFC 3161 timestamp URL."
+    }
+    $null = Get-Command $SignTool -CommandType Application
+}
+
+function Set-ServerByteSignature([string]$Path) {
+    & $SignTool sign /sha1 $SigningThumbprint /fd SHA256 /tr $TimestampUrl /td SHA256 $Path
+    if ($LASTEXITCODE -ne 0) { throw "Signing failed for $Path" }
+    & $SignTool verify /pa /tw $Path
+    if ($LASTEXITCODE -ne 0) { throw "Signature verification failed for $Path" }
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $SigningThumbprint) {
+        throw "Unexpected publisher or trust failure for $Path"
+    }
+}
 
 Push-Location -LiteralPath $project
 try {
@@ -38,6 +63,7 @@ try {
         throw "PyInstaller failed"
     }
     $bundle = Join-Path $dist "ServerByte"
+    if ($signBuild) { Set-ServerByteSignature (Join-Path $bundle "ServerByte.exe") }
     & $Iscc "/DAppVersion=$version" "/DBundleDir=$bundle" "/O$output" (Join-Path $PSScriptRoot "ServerByte.iss")
     if ($LASTEXITCODE -ne 0) {
         throw "Inno Setup failed"
@@ -46,6 +72,7 @@ try {
     if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
         throw "Inno Setup did not generate the expected installer."
     }
+    if ($signBuild) { Set-ServerByteSignature $installer }
     $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  ServerByte-$version-Windows.exe" | Set-Content -LiteralPath "$installer.sha256" -Encoding ascii
 } finally {

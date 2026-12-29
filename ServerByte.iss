@@ -19,6 +19,8 @@ RestartApplications=no
 UninstallDisplayIcon={app}\ServerByte.exe
 
 [Tasks]
+Name: "desktopapp"; Description: "ServerByte"; GroupDescription: "Desktop shortcuts for all users"; Flags: unchecked
+Name: "desktopsetup"; Description: "ServerByte Setup"; GroupDescription: "Desktop shortcuts for all users"; Flags: unchecked
 Name: "bootservice"; Description: "Monitor this PC at boot (read-only local dashboard)"; Flags: unchecked
 
 [Files]
@@ -26,6 +28,8 @@ Source: "{#BundleDir}\ServerByte.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BundleDir}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs
 
 [Icons]
+Name: "{autodesktop}\ServerByte"; Filename: "{app}\ServerByte.exe"; WorkingDir: "{app}"; Tasks: desktopapp
+Name: "{autodesktop}\ServerByte Setup"; Filename: "{app}\ServerByte.exe"; Parameters: "--setup"; WorkingDir: "{app}"; Tasks: desktopsetup
 Name: "{group}\ServerByte"; Filename: "{app}\ServerByte.exe"; WorkingDir: "{app}"
 Name: "{group}\ServerByte Setup"; Filename: "{app}\ServerByte.exe"; Parameters: "--setup"; WorkingDir: "{app}"
 

@@ -173,18 +173,58 @@ const serviceNames = {
   kopia: 'Backup', syncthing: 'File sync', http: 'HTTP check', tcp: 'TCP check',
   heartbeat: 'Heartbeat', tinsel: 'Music service',
 }
-function launchLink(url, readOnly){
+const pinsKey='serverbyte.dashboard.pins'
+function loadPins(){
+  try{
+    const saved=JSON.parse(localStorage.getItem(pinsKey))
+    if(Array.isArray(saved))return new Set(saved.filter(name=>typeof name==='string'))
+  }catch{}
+  return new Set()
+}
+let pins=loadPins()
+function launchLink(url, readOnly, label='Open service'){
   if(readOnly || typeof url!=='string')return ''
   try {
     const target = new URL(url)
     if(state?.browserLogin && target.hostname===location.hostname && target.origin!==location.origin)return ''
     if(!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.search || target.hash)return ''
-    return '<a class="button" href="'+esc(target.href)+'" target="_blank" rel="noopener noreferrer">Open service ↗</a>'
+    return '<a class="button" href="'+esc(target.href)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+' ↗</a>'
   } catch {
     return ''
   }
 }
+function pinButton(name){
+  const pinned=pins.has(name)
+  return '<button type="button" data-pin="'+esc(name)+'" aria-label="'+(pinned?'Unpin ':'Pin ')+esc(name)+'">'+
+    (pinned?'Unpin':'Pin to home')+'</button>'
+}
+function renderShortcuts(services, readOnly){
+  const byName=new Map(services)
+  const links=[]
+  if(!readOnly)for(const name of pins){
+    const link=launchLink(byName.get(name)?.launchUrl,readOnly,name)
+    if(link)links.push('<div class="pinned-service">'+link+pinButton(name)+'</div>')
+  }
+  update('quick-links',links.join(''))
+  $('quick-access').hidden=!links.length
+  update('dashboard-services', services.map(([name,item]) => serviceCard(name,item,readOnly)).join('')||'<p>No checks configured.</p>')
+}
+$('dashboard').addEventListener('click',event=>{
+  const button=event.target.closest('button[data-pin]')
+  if(!button || !state || state.readOnly)return
+  const name=button.dataset.pin
+  if(!launchLink(state.services[name]?.launchUrl,false))return
+  const next=new Set(pins)
+  if(next.has(name))next.delete(name)
+  else next.add(name)
+  try{localStorage.setItem(pinsKey,JSON.stringify([...next]))}
+  catch{return toast('Allow browser storage to save shortcuts.')}
+  pins=next
+  renderShortcuts(Object.entries(state.services),false)
+  toast(next.has(name)?'Pinned to Shortcuts':'Shortcut removed')
+})
 function serviceCard(name, item, readOnly){
+  const link=launchLink(item.launchUrl,readOnly)
   const activity = item.activity
   const count = (value, units) => value == null ? '' : value+' '+units
   const stats = {
@@ -203,7 +243,7 @@ function serviceCard(name, item, readOnly){
   const label = Object.hasOwn(serviceNames, item.kind)?serviceNames[item.kind]:'Service check'
   return '<div class="service-card"><div class="line"><h3>'+esc(name)+'</h3>'+serviceStatus(item)+'</div><small>'+label+'</small>'+
     (chips.length?'<div class="service-activity">'+chips.map(chip => tag(chip)).join('')+'</div>':'')+
-    '<p>'+esc(serviceDetails(item))+'</p>'+launchLink(item.launchUrl, readOnly)+'</div>'
+    '<p>'+esc(serviceDetails(item))+'</p>'+(link?'<div class="service-links">'+link+pinButton(name)+'</div>':'')+'</div>'
 }
 function dashboard(s, services, stale){
   const v = s.vitals, o = s.settings
@@ -240,7 +280,7 @@ function dashboard(s, services, stale){
       '<div class="track" aria-hidden="true"><i style="width:'+(measured?Math.max(0,Math.min(value,100)):0)+'%"></i></div>'+
       '<div class="sub">'+esc(sub)+(measured && value>=limit?' · At alert limit':'')+'</div></div>'
   }).join(''))
-  update('dashboard-services', services.map(([name,item]) => serviceCard(name,item,s.readOnly)).join('')||'<p>No checks configured.</p>')
+  renderShortcuts(services,s.readOnly)
 }
 function render(){
   const s=state,v=s.vitals,o=s.settings,p=s.progress,services=Object.entries(s.services)

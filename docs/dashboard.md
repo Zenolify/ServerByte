@@ -32,3 +32,7 @@ The data-volume forecast fits a line to hourly free-space averages over the late
 Set top-level `"processStats": true` and/or `"cpuTemperature": true` to enable optional local administrator readings. Both default off. With an available **psutil** package, the monitor samples at most 1,024 processes roughly every 30 seconds. It displays the top five working sets and CPU shares across logical processors. CPU requires two samples. Command lines, paths and usernames are never requested. Process names may be sensitive. Readings expire after 90 seconds.
 
 CPU sensors vary. Supported psutil groups include coretemp and k10temp. On Windows an existing trusted sensor exporter can provide `.data/status/cpu-temperature.json` under the configured data folder, with numeric `celsius` and `updated` (Unix seconds). Reports older than 60 seconds or dated in the future are ignored. No driver or exporter is installed. Unsupported readings stay unavailable.
+
+## Home shortcuts
+
+On the local admin dashboard, choose **Pin to home** on a service card that has an **Open service** link. Pinned links appear under **Shortcuts** above the widgets. Use **Unpin** in either place to remove one. This browser saves only the selected service names. Each refresh uses the current allowed launch URL from the server. A renamed or removed service loses its visible shortcut. Read-only viewers cannot see or pin launch links.
