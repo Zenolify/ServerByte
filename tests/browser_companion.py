@@ -58,7 +58,16 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 break
             page.wait_for_timeout(100)
         assert page.evaluate('window.paints') >= 2
+        # The preference change paints one static frame. Measure recurring work afterwards.
+        page.evaluate("""() => {
+            const reduce=matchMedia('(prefers-reduced-motion: reduce)')
+            window.reducedApplied=new Promise(resolve=>{
+                reduce.addEventListener('change',()=>requestAnimationFrame(()=>resolve(true)),{once:true})
+                setTimeout(()=>resolve(false),3000)
+            })
+        }""")
         page.emulate_media(reduced_motion='reduce')
+        assert page.evaluate('window.reducedApplied')
         page.evaluate('window.paints=0')
         page.wait_for_timeout(750)
         assert page.evaluate('window.paints') == 0
