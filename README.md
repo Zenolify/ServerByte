@@ -2,31 +2,34 @@
 
 # ServerByte
 
-[Website and Windows 0.3.0 test checklist](docs/test-0.3.0.md)
+ServerByte shows CPU, memory, disk space and service health on a private dashboard.
 
-ServerByte is a private website that runs on your home server. Open it in a browser to see CPU and memory use, disk space, service health and outages.
+## Already ran Setup? Open ServerByte
 
-**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/review/serverbyte-v03.zip)** · [Setup help](docs/setup.md)
+**If you ran `Setup-ServerByte.cmd`, ServerByte lives in the folder you extracted.** Saving settings creates `home.json`. The ZIP version doesn’t add an app to the Start menu.
 
-**First run** — use `Setup-ServerByte.cmd` to choose what to monitor. **Returning users** — use `Start-ServerByte.cmd` to open your saved configuration.
+| Where you are | What to do |
+| --- | --- |
+| The setup window is still open | Choose **Review changes → Save settings → Open desktop app**. |
+| You closed setup | Open the same folder and double-click **`Start-ServerByte.cmd`**. Windows may show it as **Start-ServerByte**. |
+| You can’t find the folder | In File Explorer, select **This PC** and search for `Start-ServerByte.cmd`. Right-click the result and choose **Open file location**. Use the extracted folder containing your `home.json`. |
+| The window disappeared | Click **^** beside the Windows clock and look for the **snowman**. Click it to restore the window. |
+| You installed the Windows `.exe` | Press the **Windows key**, type **ServerByte** and choose **ServerByte**. **ServerByte Setup** opens the settings wizard. |
 
-**Review build** · The [standalone Windows installer recipe](docs/windows5.md) bundles Python and offers an optional, read-only boot service on loopback port 8010. The desktop can reuse the boot monitor’s host readings while serving your own integrations on port 8000. The desktop also offers a mini widget and opt-in signed installer updates. Installing the service is separate from choosing sign-in startup.
+**Open the dashboard** on the PC running ServerByte at [http://127.0.0.1:8000](http://127.0.0.1:8000). If you're using Remote Desktop, open the link inside the remote session. The link only works while the monitor is running.
 
-See [mobile installation, optional Web Push and monitoring intervals](docs/mobile-performance.md) and the [companion guide](docs/companion.md).
+**Make a desktop shortcut** for the ZIP version by right-clicking `Start-ServerByte.cmd` and choosing **Send to → Desktop (create shortcut)**. On Windows 11, choose **Show more options** first. Keep the extracted folder in place.
 
 ## Five-minute Windows quickstart
 
-Use the Windows PC you want to monitor. You need a browser and **[Python 3.10 or newer](https://www.python.org/downloads/windows/)** with Tcl/Tk. If Python is already installed, try the wizard first. You can skip Docker, Git, cloud accounts and extra Python packages.
-
-1. **Extract the ZIP.** In File Explorer, right-click the downloaded ZIP and choose **Extract All**. Use a private folder you plan to keep. Open the extracted `ServerByte-review-serverbyte-v03` folder containing `Setup-ServerByte.cmd`.
-2. **Double-click `Setup-ServerByte.cmd`.** Windows may hide the `.cmd` extension. Choose **Setup-ServerByte** on your first run.
-3. **Choose what to monitor.** Leave all boxes unchecked for CPU, RAM and drives only. To add apps, choose **Check this PC** and tick services you recognize. An open port is only a hint. Leave the sign-in option off for now.
-4. **Click Review changes → Save settings → Open desktop app.** New checks only observe. If you already have a configuration, the wizard keeps your existing checks and recovery permissions.
-5. In the **ServerByte** window, choose **Open monitor** for charts or **Settings** for alert thresholds, electricity estimates and companion preferences. The browser dashboard is at [127.0.0.1:8000](http://127.0.0.1:8000).
+1. [Download the portable ZIP](https://github.com/Zenolify/ServerByte/archive/refs/heads/main.zip). Choose **Extract All** and keep the folder somewhere private. You need [Python 3.10 or newer](https://www.python.org/downloads/windows/) with Tcl/Tk.
+2. Open the extracted folder containing `Setup-ServerByte.cmd` and double-click it. Windows may hide the `.cmd` extension.
+3. Leave all boxes unchecked for CPU, RAM and drives only. To add services, choose **Check this PC** and tick only those you recognise. New checks are observe-only. Existing recovery permissions are preserved.
+4. Choose **Review changes → Save settings → Open desktop app**. In the ServerByte window, choose **Open monitor** for charts or **Settings** for preferences.
 
 ### Run without an open terminal
 
-Double-click **[Start-ServerByte.cmd](Start-ServerByte.cmd)** next time. The launcher closes automatically. If Windows associates `.pyw` files with Python, double-click **ServerByte.pyw** for a completely windowed launch. Both use the saved configuration and require Python 3.10+, Tcl/Tk and `pythonw.exe`.
+Use `Start-ServerByte.cmd` each time you want to start monitoring. The terminal closes automatically. If the app never appears, check the tray first. If no monitor is running, use `Console-ServerByte.cmd` from the same folder to see any errors. [Windows setup and troubleshooting](docs/setup.md)
 
 - **Minimise or close** the app to keep monitoring in the notification area. Look under the hidden icons arrow beside the clock. Click the snowman to restore the window.
 - **Right-click** the snowman for the dashboard, monitor, settings or **Exit ServerByte**. Confirm Exit to stop monitoring. If the tray is unavailable, minimise to the taskbar.
@@ -39,6 +42,8 @@ Double-click **[Start-ServerByte.cmd](Start-ServerByte.cmd)** next time. The lau
 **Using a phone or another computer?** [Set up private viewing](#access-your-server-information-remotely) first. The default local dashboard has full controls. Keep it on a trusted machine.
 
 See [guided private sign-in, authenticator codes and security history](docs/security5.md) and [Windows packaging and tray health](docs/windows5.md).
+
+[Windows installer and optional boot service](docs/windows5.md) · [Mobile setup](docs/mobile-performance.md) · [Companion guide](docs/companion.md) · [0.3.0 test checklist](docs/test-0.3.0.md)
 
 ## What to look for
 
