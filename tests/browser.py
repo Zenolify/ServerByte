@@ -403,7 +403,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         finally:
             protected.terminate()
             protected.wait(timeout=10)
-        config.write_text(json.dumps({'services': {}, 'privateAccess': True, 'browserLogin': True}))
+        config.write_text(json.dumps({'services': {}, 'privateAccess': True, 'browserLogin': True, 'browserAccounts': True}))
+        env['SERVERBYTE_ADMIN_PASSWORD'] = secrets.token_urlsafe(32)
         login = subprocess.Popen([sys.executable, 'server.py', '--port', '0'], env=env,
                                  stdout=subprocess.PIPE, text=True)
         try:
@@ -423,6 +424,27 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             page.click('#logout')
             expect(page.locator('#login')).to_be_visible()
             assert page.request.get(url + '/api/state').status == 401
+            page.goto(url + '/login.html')
+            page.fill('#username', 'admin')
+            page.fill('#password', env['SERVERBYTE_ADMIN_PASSWORD'])
+            page.click('#submit')
+            page.click('#portal-settings')
+            page.click('[data-open-admin=accounts]')
+            operator_password = secrets.token_urlsafe(32)
+            page.fill('#accounts3 [name=username]', 'testoperator')
+            page.select_option('#accounts3 [name=role]', 'operator')
+            page.fill('#accounts3 [name=password]', operator_password)
+            page.click('#accounts3 button[type=submit]')
+            expect(page.locator('#accounts3 li')).to_contain_text('testoperator')
+            page.click('#logout')
+            page.fill('#username', 'testoperator')
+            page.fill('#password', operator_password)
+            page.click('#submit')
+            expect(page.locator('#viewer')).to_contain_text('Operator')
+            page.click('#insights3 summary')
+            expect(page.locator('#summary3')).to_contain_text('Daily health report')
+            expect(page.locator('#accounts3')).to_be_hidden()
+            expect(page.locator('#remote-access')).to_be_hidden()
         finally:
             login.terminate()
             login.wait(timeout=10)

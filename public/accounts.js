@@ -1,7 +1,7 @@
 "use strict";
 
 (() => {
-  let allowed = false, configured = false;
+  let allowed = false, configured = false, loading = false;
   let panel;
   let form;
   let list;
@@ -129,7 +129,7 @@
       }
     },
     async open() {
-      if (!allowed) return;
+      if (!allowed || loading) return;
       if (!configured) {
         const hint=document.getElementById('accounts3');
         hint.hidden=false;
@@ -139,6 +139,9 @@
       }
       mount();
       if (!panel) return;
+      loading = true;
+      form.hidden = true;
+      list.hidden = true;
       panel.hidden = false;
       panel.scrollIntoView({ block: "start" });
       status.textContent = "Loading accounts…";
@@ -146,10 +149,14 @@
         const result = await request();
         if (allowed) {
           render(result);
+          list.hidden = false;
+          form.hidden = false;
           status.textContent = "";
         }
       } catch (error) {
         status.textContent = error.message;
+      } finally {
+        loading = false;
       }
     },
   };
