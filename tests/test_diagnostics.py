@@ -56,6 +56,12 @@ class EventHistoryTests(unittest.TestCase):
         self.assertEqual(combined['events'][0]['source'], 'security')
         self.assertEqual(combined['events'][1]['source'], 'home')
 
+    def test_history_uses_the_configured_retention(self):
+        self.station.cfg = {'retentionDays': 60}
+        result = diagnostics.history(self.station, {'query': ['Expired']})
+        self.assertEqual(result['retentionDays'], 60)
+        self.assertEqual(result['events'][0]['title'], 'Expired')
+
     def test_history_rejects_invalid_filters(self):
         for params in ({'offset': ['-1']}, {'source': ['unknown']}, {'query': ['a', 'b']}, {'extra': ['1']}):
             with self.subTest(params=params), self.assertRaises(ValueError):

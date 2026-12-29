@@ -115,6 +115,8 @@ async function loadEvents(offset){
     const result=await api('event-history?'+query,null,controller.signal)
     if(controller.signal.aborted)return
     eventOffset=offset
+    $('event-retention').textContent='Host and service history covers up to '+result.retentionDays+
+      (result.retentionDays===1?' day. ':' days. ')+'Worker and sign-in events are kept since ServerByte started.'
     update('events',result.events.map(event=>row(event.name+' · '+event.title,event.detail,
       '<time datetime="'+new Date(event.time).toISOString()+'">'+esc(new Date(event.time).toLocaleString())+'</time>')).join('')||
       '<p>No matching events.</p>')

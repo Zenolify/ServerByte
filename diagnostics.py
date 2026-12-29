@@ -145,6 +145,8 @@ def history(station, params, *, worker_events=(), security_events=()):
         rows.extend(('security', int(e['at'] * 1000), 'Browser sign-in', e['event'].replace('-', ' '),
                      e['scope'] + ' · ' + (e.get('role') or '—')) for e in security_events)
 
+    retention = getattr(station, 'cfg', {}).get('retentionDays', 30)
+    days = retention if type(retention) is int and 1 <= retention <= 365 else 30
     streams = []
     values = []
     if source in ('all', 'home'):
@@ -152,15 +154,13 @@ def history(station, params, *, worker_events=(), security_events=()):
             SELECT 'home' AS source, t * 1000 AS stamp, name, title, detail, rowid AS event_id
             FROM events WHERE t >= ?
         """)
-        retention = getattr(station, 'cfg', {}).get('retentionDays', 30)
-        days = retention if type(retention) is int and 1 <= retention <= 30 else 30
         values.append(int(time.time()) - days * 86400)
     if rows:
         streams.append('VALUES ' + ', '.join('(?, ?, ?, ?, ?, ?)' for _ in rows))
         for index, event in enumerate(rows):
             values.extend((*event, -index))
     if not streams:
-        return dict(events=[], hasMore=False)
+        return dict(events=[], hasMore=False, retentionDays=days)
 
     event_query = '''
         SELECT source, stamp, name, title, detail FROM combined
@@ -176,4 +176,4 @@ def history(station, params, *, worker_events=(), security_events=()):
         ).fetchall()
     events = [dict(source=kind, time=stamp, name=name, title=title, detail=detail)
               for kind, stamp, name, title, detail in matched[:EVENT_PAGE_SIZE]]
-    return dict(events=events, hasMore=len(matched) > EVENT_PAGE_SIZE)
+    return dict(events=events, hasMore=len(matched) > EVENT_PAGE_SIZE, retentionDays=days)
