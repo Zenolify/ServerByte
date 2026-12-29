@@ -1,4 +1,5 @@
 const dashboardIcons = {
+  homeAssistant: ['Home Assistant', 'M2 11 12 2l10 9v11H2V11Zm10 10v-7m0 3-5-4m5 3 5-4M6 11h2v2H6zm5 0h2v2h-2zm5-1h2v2h-2z'],
   server: ['Server', 'M4 4h16v6H4zM4 14h16v6H4zM7 7h1m-1 10h1m4-10h5m-5 10h5'],
   globe: ['Web', 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM2 12h20M12 2a16 16 0 0 1 0 20 16 16 0 0 1 0-20Z'],
   photo: ['Photos', 'M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M16 8h.01'],
@@ -11,6 +12,7 @@ const dashboardIcons = {
   music: ['Music', 'M9 18V5l12-2v13M9 18a3 2 0 1 1-6 0 3 2 0 1 1 6 0ZM21 16a3 2 0 1 1-6 0 3 2 0 1 1 6 0Z'],
 }
 const defaultDashboardIcons = {
+  'home-assistant': 'homeAssistant', homeassistant: 'homeAssistant',
   immich: 'photo', jellyfin: 'film', minecraft: 'game', nextcloud: 'cloud', caddy: 'globe',
   cloudflared: 'cloud', kopia: 'archive', syncthing: 'sync', http: 'globe',
   heartbeat: 'pulse', tinsel: 'music', 'tinsel-fm': 'music',
@@ -185,7 +187,10 @@ function initDashboardPersonalization({$, esc, update, toast}){
     syncIconPicker()
   }
   function icon(name, kind){
-    const id = appearance.icons.get(name) || (Object.hasOwn(defaultDashboardIcons,kind)?defaultDashboardIcons[kind]:'server')
+    const product = /home[ -]?assistant/i.test(name) ? 'homeAssistant' :
+      (Object.hasOwn(defaultDashboardIcons,name.toLowerCase()) ? defaultDashboardIcons[name.toLowerCase()] : null)
+    const id = appearance.icons.get(name) || product ||
+      (Object.hasOwn(defaultDashboardIcons,kind)?defaultDashboardIcons[kind]:'server')
     return '<span class="service-icon" data-icon="'+id+'" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="'+dashboardIcons[id][1]+'"/></svg></span>'
   }
 

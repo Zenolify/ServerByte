@@ -1,0 +1,41 @@
+#remote-access {
+  margin-block: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line, #557085);
+  border-radius: .75rem;
+  scroll-margin-top: 1rem;
+}
+
+#remote-access summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.remote-access-form,
+.remote-access-cloud {
+  display: grid;
+  gap: .75rem;
+  max-width: 42rem;
+}
+
+.remote-access-form label {
+  display: grid;
+  gap: .25rem;
+}
+
+#remote-access [hidden] {
+  display: none;
+}
+
+.remote-access-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.remote-access-output pre {
+  padding: .75rem;
+  overflow: auto;
+  border: 1px solid var(--line, #557085);
+  border-radius: .5rem;
+}

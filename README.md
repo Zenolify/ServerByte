@@ -83,6 +83,8 @@ On Linux, save the example in the project folder and run `python3 server.py --re
 
 The dashboard is already a website. You do not need separate hosting. The address `127.0.0.1` always points to the device you are using, so entering it on your phone will not reach the server.
 
+Open the local dashboard and choose **Remote access** to prepare a [private route or an Access-protected Cloudflare Tunnel](docs/remote-access.md).
+
 **For a private website on your phone or laptop** with Cloudflare One and Caddy, follow the [private access guide](docs/private-access.md#existing-cloudflare-one-or-vpn).
 
 1. Enable [viewer authentication](docs/private-access.md#viewer-access) in ServerByte. Set a random viewer password in the server environment and leave the admin password unset for read-only access. Restart and verify the login prompt locally.
@@ -96,7 +98,7 @@ The dashboard is already a website. You do not need separate hosting. The addres
 ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 username@server-address
 ```
 
-SSH forwarding appears local to ServerByte. Leave the admin password unset for viewer-only access. Never publish the dashboard through public DNS, a reverse proxy on the internet or router port forwarding.
+SSH forwarding appears local to ServerByte. Leave the admin password unset for viewer-only access. Keep the dashboard listener on loopback. For a published hostname, use the Access-protected Cloudflare Tunnel described in the remote access guide.
 
 ## Recovery and privacy
 

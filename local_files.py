@@ -127,7 +127,7 @@ def replace_private(target, data):
             identity = os.fstat(stream.fileno())
             stream.write(data)
         if not os.path.samestat(identity, regular_stat(temporary)):
-            return
+            raise OSError('Temporary file changed during save')
         if os.path.lexists(target):
             regular_stat(target)
         temporary.replace(target)

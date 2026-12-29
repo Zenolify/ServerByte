@@ -80,3 +80,29 @@ To replace the browser's Basic prompt with a sign-in page, add these fields to t
 **Trust boundary.** Cookies are shared across ports on the same hostname. Use local HTTP only on a trusted single-user machine with trusted local services. Avoid local SSH forwarding to a shared client. For private remote viewing use a dedicated, verified private HTTPS hostname with no other applications on that host. Add the matching `privateHost` only after arranging private DNS and access controls as above. Preserve Cookie and Set-Cookie privately, never log them, and keep the same Host, Origin and forwarding restrictions. The private cookie is Secure and host-only. The private hostname permits viewer login and logout but no monitoring changes. ServerByte cannot verify TLS beyond its loopback connection.
 
 If routing is unknown, leave `privateHost` absent. No DNS, Cloudflare, TLS or firewall changes are made by these settings. Test denied access from an unenrolled device before relying on any remote route. For a second factor, enforce MFA in your identity provider's private Access policy if available. ServerByte also supports [authenticator codes and sign-in history](security5.md).
+
+## Named browser accounts
+
+Set `"browserAccounts": true` alongside `"privateAccess": true` and
+`"browserLogin": true`. Supply a random 32–128 character URL-safe
+`SERVERBYTE_ADMIN_PASSWORD` to bootstrap the local `admin` sign-in.
+An existing environment-backed `viewer` still works when
+`SERVERBYTE_VIEW_PASSWORD` is set. Restart to apply configuration.
+Sign in on the loopback dashboard and open **Accounts** to add, edit, or
+delete named accounts. The environment owns the reserved `admin` and
+`viewer` names. Named accounts and their salted password hashes live in
+`browser-accounts.json` in the private ServerByte data folder.
+
+| Role | Local access | Private HTTPS hostname |
+| --- | --- | --- |
+| Admin | Dashboard, administration and account management | Sign-in denied |
+| Operator | Read-only dashboard and local insights | Sign-in denied |
+| Viewer | Read-only dashboard | Read-only dashboard |
+
+With `browserTotp` enabled, supply `SERVERBYTE_ADMIN_TOTP_SECRET` for the
+bootstrap admin, `SERVERBYTE_VIEW_TOTP_SECRET` if using the environment
+viewer, and a separate random unpadded Base32 secret for each named
+account. Save the named secret using the account form and enter the same
+secret in the user's authenticator. Keep the data folder private and
+include it in secure backups. Changing a named account's password, role,
+or authenticator, or deleting the account, revokes its active sessions.

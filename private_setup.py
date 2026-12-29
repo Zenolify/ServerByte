@@ -43,11 +43,14 @@ def prepare(cfg, *, ask=input, hidden=getpass.getpass):
     if choose('Use an existing verified private HTTPS hostname?', ask):
         host = ask('Exact private hostname (blank keeps the configured name): ').strip()
         if host:
+            if cfg.get('cloudflareAccess') and host != cfg.get('privateHost'):
+                raise ValueError('Review the Access application for a new hostname before changing it.')
             cfg['privateHost'] = host
         if not cfg.get('privateHost'):
             raise ValueError('Enter the exact private DNS hostname')
     else:
         cfg.pop('privateHost', None)
+        cfg.pop('cloudflareAccess', None)
 
     os.environ.update(credentials)
     server.Access(cfg)

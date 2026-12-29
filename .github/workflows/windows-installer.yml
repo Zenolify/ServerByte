@@ -1,7 +1,7 @@
 name: Windows installer
 on:
   pull_request:
-    branches: [main, review/sb-five]
+    branches: [main, review/sb-five, review/serverbyte-v2-6-9]
   workflow_dispatch:
 permissions:
   contents: read

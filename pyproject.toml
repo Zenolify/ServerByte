@@ -1,10 +1,11 @@
 [project]
 name = "serverbyte"
-version = "0.2.0"
+version = "0.3.0"
 requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
+cloudflare = ["PyJWT[crypto]>=2.12,<3"]
 push = ["cryptography>=46.0.5"]
 mcp = ["mcp==1.30.0"]
 

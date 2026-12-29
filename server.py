@@ -17,6 +17,7 @@ from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit, urlunsplit, parse_qs
 
+import accounts
 import browser_sessions
 import browser_security
 import integrations
@@ -43,16 +44,14 @@ class FailedAuth:
         self.failures = 0
         self.expires = 0
 
-    def check(self, access, header, allowed=None):
-        if not header:
-            return None, 0
+    def check(self, authenticate, allowed=None):
         with self.lock:
             now = monotonic()
             if now >= self.expires:
                 self.failures = 0
             if self.failures >= self.limit:
                 return None, math.ceil(self.expires - now)
-            role = access.role(header)
+            role = authenticate()
             if role is None or (allowed is not None and not allowed(role)):
                 role = None
                 if self.failures == 0:
@@ -68,9 +67,18 @@ class Access:
         login = cfg.get('browserLogin', False)
         if type(login) is not bool or (login and not enabled):
             raise ValueError('browserLogin requires privateAccess and a boolean flag')
+        named = cfg.get('browserAccounts', False)
+        if type(named) is not bool or (named and not login):
+            raise ValueError('browserAccounts requires browserLogin and a boolean flag')
+        self.accounts = accounts.Accounts() if named else None
+        self.enabled = enabled
         self.sessions = browser_sessions.Sessions() if login else None
         self.activity = browser_security.SecurityActivity() if login else None
         self.host = cfg.get('privateHost')
+        self.gate = None
+        if 'cloudflareAccess' in cfg:
+            from cloud_plan import AccessGate
+            self.gate = AccessGate(cfg)
         self.viewer = self.admin = None
         self.local_failures = FailedAuth()
         self.private_failures = FailedAuth()
@@ -78,7 +86,10 @@ class Access:
             raise ValueError('privateAccess must be a boolean')
         viewer = setting('VIEW_PASSWORD')
         admin = setting('ADMIN_PASSWORD')
-        self.totp = browser_security.Totp(cfg.get('browserTotp', False), login, admin is not None)
+        if named and admin is None:
+            raise ValueError('browserAccounts requires the local bootstrap admin password')
+        self.totp = browser_security.Totp(cfg.get('browserTotp', False), login, admin is not None,
+                                          viewer=not named or viewer is not None)
         if not enabled:
             if 'privateHost' in cfg or viewer is not None or admin is not None:
                 raise ValueError('Set privateAccess to true before configuring dashboard access')
@@ -89,7 +100,8 @@ class Access:
                     or not re.fullmatch(rf'(?:{label}\.)+[a-z]{{2,63}}', self.host)
                     or self.host.endswith('.localhost')):
                 raise ValueError('privateHost must be an exact lowercase private DNS name')
-        self.viewer = self.credential('viewer', viewer)
+        if not named or viewer is not None:
+            self.viewer = self.credential('viewer', viewer)
         if admin is not None:
             if admin == viewer:
                 raise ValueError('Dashboard passwords must be different')
@@ -102,12 +114,12 @@ class Access:
         return base64.b64encode(f'{user}:{password}'.encode('ascii'))
 
     def role(self, header):
-        if self.viewer is None:
+        if not self.enabled:
             return 'admin'
         scheme, _, value = header.partition(' ')
         if scheme.lower() == 'basic':
             supplied = value.encode('latin-1')
-            if hmac.compare_digest(self.viewer, supplied):
+            if self.viewer and hmac.compare_digest(self.viewer, supplied):
                 return 'viewer'
             if self.admin and hmac.compare_digest(self.admin, supplied):
                 return 'admin'
@@ -205,21 +217,47 @@ class Handler(SimpleHTTPRequestHandler):
             encoded = base64.b64encode((name + ':' + password).encode()).decode()
         except (KeyError, ValueError, RecursionError):
             return self.login_response(400)
+        store = self.access.accounts
+        if store:
+            with store.lock:
+                return self.finish_login(host, previous, body, name, password, encoded)
+        return self.finish_login(host, previous, body, name, password, encoded)
+
+    def finish_login(self, host, previous, body, name, password, encoded):
         failures = self.access.private_failures if self.private else self.access.local_failures
+        store = self.access.accounts
+        identity = None
+        secret = None
         totp = self.access.totp
+
+        def authenticate():
+            nonlocal identity, secret
+            if not store or name in accounts.RESERVED:
+                return self.access.role('Basic ' + encoded)
+            try:
+                _, records = store.read(self.pet.data_dir)
+                record = store.authenticate(records, name, password)
+                if record is not None and record['role'] in accounts.ROLES:
+                    if totp.secrets:
+                        secret = browser_security.decode_secret(record.get('totp'), 'named account')
+                    identity = 'account:' + name
+                    return record['role']
+            except (OSError, ValueError, KeyError, TypeError, RecursionError):
+                pass
+            return None
 
         def allowed(role):
             return (not self.private or role == 'viewer') and (
-                not totp.secrets or totp.verify(role, body.get('code'), self.pet.data_dir))
+                not totp.secrets or totp.verify(identity or role, body.get('code'), self.pet.data_dir, secret=secret))
 
-        role, retry = failures.check(self.access, 'Basic ' + encoded, allowed)
+        role, retry = failures.check(authenticate, allowed)
         if retry:
             self.access.activity.record('login-throttled', self.private)
             return self.login_response(429, retry=retry)
         if not role:
             self.access.activity.record('login-denied', self.private)
             return self.login_response(401)
-        token = self.access.sessions.issue(host, role, previous)
+        token = self.access.sessions.issue(host, role, previous, identity=identity)
         self.access.activity.record('login-accepted', self.private, role)
         return self.login_response(204, token=token)
 
@@ -232,17 +270,23 @@ class Handler(SimpleHTTPRequestHandler):
         expected = ('https://' if private else 'http://') + host
         origins = self.headers.get_all('Origin', [])
         sites = self.headers.get_all('Sec-Fetch-Site', [])
+        published = private and self.access.gate is not None
+        # Accept browser navigation following Access authentication, never cross-site API calls.
+        redirect = (published and self.command == 'GET' and self.path in ('/', '/index.html', '/login.html')
+                    and self.headers.get_all('Sec-Fetch-Mode') == ['navigate'] and not origins)
         if (self.headers.get_all('Host') != [host]
-                or (private and self.access.viewer is None)
+                or (private and not self.access.enabled)
                 or (not private and (
                     not ipaddress.ip_address(self.client_address[0]).is_loopback
                     or host not in (f'127.0.0.1:{port}', f'localhost:{port}')))
                 or not self.path.startswith('/') or self.headers.defects
                 or len(self.headers.get_all('Authorization', [])) > 1
-                or sites and sites not in (['same-origin'], ['none'])
+                or sites and sites not in (['same-origin'], ['none']) and not redirect
                 or origins and origins != [expected]
-                or any(h.lower().startswith(('forwarded', 'x-forwarded-', 'x-real-ip', 'cf-'))
-                       for h in self.headers)):
+                or (not published and any(h.lower().startswith(('forwarded', 'x-forwarded-', 'x-real-ip', 'cf-'))
+                                          for h in self.headers))
+                or (published and (not ipaddress.ip_address(self.client_address[0]).is_loopback
+                                   or not self.access.gate.accepts(self.headers)))):
             self.send_error(403)
             return False
         sessions = self.access.sessions
@@ -265,17 +309,19 @@ class Handler(SimpleHTTPRequestHandler):
                     if role:
                         self.access.activity.record('logout', private, role)
                     return self.login_response(204, token='')
+            self.session_key = (host, token)
             role = sessions.lookup(host, token)
             if not role:
                 if self.command == 'GET' and urlsplit(self.path).path in ('/', '/index.html', '/developer/', '/companion.html'):
                     return self.login_response(303)
                 return self.login_response(401)
             retry = 0
-        elif self.access.viewer is None:
+        elif not self.access.enabled:
             role, retry = 'admin', 0
         else:
             failures = self.access.private_failures if private else self.access.local_failures
-            role, retry = failures.check(self.access, self.headers.get('Authorization', ''))
+            auth = self.headers.get('Authorization', '')
+            role, retry = failures.check(lambda: self.access.role(auth)) if auth else (None, 0)
         if retry:
             self.send_response(429)
             self.send_header('Retry-After', str(retry))
@@ -288,16 +334,22 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header('Content-Length', '0')
             self.end_headers()
             return False
-        self.viewer = self.service_mode or role == 'viewer'
+        self.role = role
+        self.operator = role == 'operator' and not private and not self.service_mode
+        self.viewer = self.service_mode or role != 'admin'
         path = urlsplit(self.path).path
         subscription = (self.command == 'POST' and path == '/api/push'
-                        and not self.service_mode and self.pet.station.push.enabled)
-        if ((private and not self.viewer)
+                        and not self.service_mode and self.pet.station.push.enabled
+                        and not self.access.accounts and not private)
+        operator_insights = self.operator and self.command == 'GET' and path == '/api/insights3'
+        if ((private and role != 'viewer')
                 or (self.command == 'POST' and origins != [expected])
-                or (self.viewer and not subscription and (self.command not in ('GET', 'HEAD')
+                or (self.viewer and not subscription and not operator_insights and (self.command not in ('GET', 'HEAD')
                                      or path not in ('/', '/index.html', '/app.js', '/style.css',
                                                      '/dashboard.js', '/dashboard.css', '/admin-tools.js', '/admin-tools.css',
-                                                     '/reports.js', '/manifest.webmanifest', '/sw.js', '/mobile.js', '/mobile.css',
+                                                     '/reports.js', '/accounts.js', '/accounts.css', '/portal.js', '/portal.css',
+                                                     '/insights3.js', '/insights3.css', '/route-save.js',
+                                                     '/remote-access.js', '/remote-access.css', '/manifest.webmanifest', '/sw.js', '/mobile.js', '/mobile.css',
                                                      '/companion.html', '/companion.js', '/companion.css',
                                                      '/diagnostics.js', '/diagnostics.css', '/apple-touch-icon.png',
                                                      '/icon-192.png', '/icon-512.png', '/api/push',
@@ -336,6 +388,32 @@ class Handler(SimpleHTTPRequestHandler):
                     persisted=state['persisted'], lastCheck=state['lastCheck'], network=state.get('network', []),
                     drives=state.get('drives', {}), containers={}, peers={}, docker='Unavailable')
 
+    def account_request(self):
+        store = self.access.accounts
+        if not store or self.viewer or self.private:
+            self.send_error(403)
+            return
+        try:
+            body = self.json_object() if self.command == 'POST' else None
+            with store.lock:
+                sessions = self.access.sessions
+                if sessions.lookup(*self.session_key) != 'admin':
+                    self.send_error(403)
+                    return
+                target, records = store.read(self.pet.data_dir)
+                if body is not None:
+                    changed = store.update(target, records, body, self.access.totp)
+                    if changed:
+                        sessions.revoke_identity('account:' + changed)
+                result = store.snapshot(records)
+                result['totp'] = bool(self.access.totp.secrets)
+        except ValueError as error:
+            self.send_json({'error': str(error)}, 400)
+        except (OSError, KeyError, TypeError, RecursionError):
+            self.send_json({'error': 'Unable to open the local account store'}, 400)
+        else:
+            self.send_json(result)
+
     def admin_request(self):
         tools = getattr(self.server, 'admin_tools', None)
         if self.service_mode or self.viewer or self.private or tools is None:
@@ -366,8 +444,21 @@ class Handler(SimpleHTTPRequestHandler):
             vitals = self.pet.boot_snapshot()
             self.send_json({key: vitals[key] for key in (
                 'hostFresh', 'sampleAt', 'cpuPercent', 'memoryPercent', 'memoryTotal', 'uptimeSeconds', 'uptimeSource')})
+        elif path == '/api/accounts':
+            return self.account_request()
         elif path == '/api/admin-tools':
             return self.admin_request()
+        elif path == '/api/insights3':
+            from web_reports import summary
+            try:
+                days = parse_qs(urlsplit(self.path).query, max_num_fields=2).get('days', ['1'])
+                if days not in (['1'], ['7']):
+                    raise ValueError
+                self.send_json(summary(self.pet.station, int(days[0]), self.operator))
+            except ValueError:
+                self.send_json({'error': 'Choose a day or a week.'}, 400)
+            except sqlite3.Error:
+                self.send_json({'error': 'History unavailable.'}, 503)
         elif path == '/api/state':
             view = parse_qs(urlsplit(self.path).query).get('view', ['all'])[0]
             if view == 'diagnostics':
@@ -389,6 +480,9 @@ class Handler(SimpleHTTPRequestHandler):
                 state['network'] = [None, None]
             if self.access.sessions:
                 state["browserLogin"] = True
+                state["role"] = self.role
+                if self.access.accounts and not self.viewer and not self.private:
+                    state["browserAccounts"] = True
                 if not self.viewer and view == "developer":
                     state["securityEvents"] = self.access.activity.snapshot()
             self.send_json(state)
@@ -407,7 +501,8 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 self.send_error(400)
         elif path == '/api/push':
-            self.send_json(dict(key=None if self.service_mode else self.pet.station.push.public))
+            self.send_json(dict(key=None if (self.service_mode or self.private or
+                                             (self.viewer and self.access.accounts)) else self.pet.station.push.public))
         elif path == '/api/config-validation':
             self.send_json(diagnostics.configuration_status(require_file=self.require_config, access_validator=Access))
         elif path == '/api/event-history':
@@ -433,6 +528,20 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == '/api/remote-access':
+            tools = getattr(self.server, 'admin_tools', None)
+            if self.private or self.viewer or self.service_mode or tools is None:
+                return self.send_error(403)
+            import remote_settings
+            try:
+                result = remote_settings.handle(tools, self.access, self.json_object())
+            except ValueError as error:
+                return self.send_json({'error': str(error)}, 400)
+            except (OSError, KeyError, TypeError, RecursionError):
+                return self.send_json({'error': 'Check local configuration and request fields.'}, 400)
+            return self.send_json(result)
+        if path == '/api/accounts':
+            return self.account_request()
         if path == '/api/admin-tools':
             return self.admin_request()
         if path == '/api/poke':

@@ -92,6 +92,7 @@ function driveRow(letter,drive){
 const dashboardStyle = initDashboardPersonalization({$, esc, update, toast})
 dashboardStyle.onIconChange(() => {
   if(state)renderShortcuts(Object.entries(state.services),state.readOnly)
+  portal.renderSearch()
 })
 $('notifications').onclick = () => $('notification-panel').showModal()
 function renderNotifications(warnings){
@@ -144,7 +145,7 @@ function renderShortcuts(services, readOnly){
   $('quick-access').hidden=!links.length
   update('dashboard-services', services.map(([name,item]) => serviceCard(name,item,readOnly)).join('')||'<p>No checks configured.</p>')
 }
-$('dashboard').addEventListener('click',event=>{
+document.addEventListener('click',event=>{
   const button=event.target.closest('button[data-pin]')
   if(!button || !state || state.readOnly)return
   const name=button.dataset.pin
@@ -156,6 +157,7 @@ $('dashboard').addEventListener('click',event=>{
   catch{return toast('Allow browser storage to save shortcuts.')}
   pins=next
   renderShortcuts(Object.entries(state.services),false)
+  portal.renderSearch()
   toast(next.has(name)?'Pinned to Shortcuts':'Shortcut removed')
 })
 function serviceCard(name, item, readOnly){
@@ -244,6 +246,10 @@ function render(){
   if(stale)warnings.push('Service checks are stale')
   const serviceWarnings = services.filter(([,item]) => item.ok === false && !item.maintenance && !item.incident.since)
     .map(([name]) => name+' check failed')
+  for(const [name,item] of services){
+    const days=item.activity?.certificateDays
+    if(Number.isFinite(days)&&days<=14)serviceWarnings.push(name+' · Certificate expires in '+days+' days')
+  }
   renderNotifications([...new Set([...warnings, ...serviceWarnings])])
   $('warning').hidden=!warnings.length
   $('warning').textContent=warnings.join(' · ')
@@ -387,6 +393,9 @@ async function refresh(){
     document.body.dataset.access=next.readOnly?'viewer':'admin'
     dashboardStyle.setAccess(!next.readOnly)
     window.serverByteAdminTools?.setEnabled(!next.readOnly)
+    window.remoteAccess?.setEnabled(!next.readOnly)
+    window.serverByteAccounts?.setEnabled(!next.readOnly, next.browserAccounts===true)
+    window.reportAccess?.(!next.readOnly?'admin':next.role==='operator'?'operator':null)
     $('logout').hidden=!next.browserLogin
     $('viewer').hidden=!next.readOnly
     if(next.readOnly && $('preferences').open)$('preferences').close()
@@ -398,6 +407,7 @@ async function refresh(){
     if(id!==requestId)return
     state=next
     render()
+    portal.setState(next, view)
     if(view==='diagnostics')renderDiagnostics(next, diagnostics)
     window.dispatchEvent(new Event('serverbyte:connected'))
     if(location.hash==='#settings'){
@@ -492,6 +502,7 @@ function prefs(){
   const fields=$('prefs').elements
   fields.hat.innerHTML=Object.entries(state.hats).map(([n,x])=>'<option value="'+n+'" '+(x>state.progress.xp?'disabled':'')+'>'+n+' · '+x+' XP</option>').join('')
   for(const [k,v] of Object.entries(state.settings))if(fields.namedItem(k))fields.namedItem(k).value=v
+  $('portal-settings-panel').close()
   $('preferences').showModal()
 }
 $('edit').onclick=prefs
@@ -512,6 +523,7 @@ $('logout').onclick=async()=>{
   }catch{}
   toast('Sign out failed. Please try again.')
 }
+const portal=initPortal()
 window.onhashchange=navigate
 document.addEventListener('visibilitychange',syncView)
 initDiagnostics()
