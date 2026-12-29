@@ -52,7 +52,12 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.wait_for_timeout(750)
         assert page.evaluate('window.paints') == 0
         page.select_option('#companion-motion', 'auto')
-        page.wait_for_function('window.paints >= 2')
+        # Poll from the test process. Page-side expression polling needs unsafe-eval.
+        for _ in range(30):
+            if page.evaluate('window.paints') >= 2:
+                break
+            page.wait_for_timeout(100)
+        assert page.evaluate('window.paints') >= 2
         page.emulate_media(reduced_motion='reduce')
         page.evaluate('window.paints=0')
         page.wait_for_timeout(750)

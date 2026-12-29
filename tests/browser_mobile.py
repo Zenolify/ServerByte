@@ -25,7 +25,11 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.goto(url)
         page.wait_for_selector('body[data-access=admin]')
-        page.wait_for_function('!!navigator.serviceWorker.controller')
+        for _ in range(60):
+            if page.evaluate('!!navigator.serviceWorker.controller'):
+                break
+            page.wait_for_timeout(100)
+        assert page.evaluate('!!navigator.serviceWorker.controller')
         assert page.evaluate('caches.keys()') == []
         for width in (320,375,414,768):
             page.set_viewport_size({'width':width,'height':812})
