@@ -34,7 +34,7 @@ def code_at(secret, counter):
 
 
 class Totp:
-    def __init__(self, enabled, login, admin):
+    def __init__(self, enabled, login, admin, viewer=True):
         viewer_secret = setting('VIEW_TOTP_SECRET')
         admin_secret = setting('ADMIN_TOTP_SECRET')
         if type(enabled) is not bool or (enabled and not login):
@@ -43,20 +43,23 @@ class Totp:
             raise ValueError('Enable browserTotp before supplying authenticator secrets')
         self.secrets = {}
         if enabled:
-            self.secrets['viewer'] = decode_secret(viewer_secret, 'viewer')
+            if viewer:
+                self.secrets['viewer'] = decode_secret(viewer_secret, 'viewer')
+            elif viewer_secret is not None:
+                raise ValueError('Enable the viewer account before supplying its authenticator secret')
             if admin:
                 self.secrets['admin'] = decode_secret(admin_secret, 'admin')
-                if self.secrets['admin'] == self.secrets['viewer']:
+                if self.secrets['admin'] == self.secrets.get('viewer'):
                     raise ValueError('The viewer and admin require different authenticator secrets')
             elif admin_secret is not None:
                 raise ValueError('Enable the admin account before supplying its authenticator secret')
 
-    def verify(self, role, code, data_directory):
+    def verify(self, role, code, data_directory, *, secret=None):
         if not isinstance(code, str) or not re.fullmatch(r'[0-9]{6}', code):
             return False
         now = int(time()) // 30
         # Prefer the newest match if two adjacent codes happen to coincide.
-        secret = self.secrets[role]
+        secret = secret or self.secrets[role]
         matches = [step for step in (now + 1, now, now - 1) if step >= 0 and
                    hmac.compare_digest(code, code_at(secret, step))]
         if not matches:

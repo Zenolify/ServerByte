@@ -2,11 +2,11 @@
 
 # ServerByte
 
-[Windows 0.2.0 test checklist](docs/test-0.2.0.md)
+[Website and Windows 0.3.0 test checklist](docs/test-0.3.0.md)
 
 ServerByte is a private website that runs on your home server. Open it in a browser to see CPU and memory use, disk space, service health and outages.
 
-**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/review/serverbyte-v2-6-9.zip)** · [Setup help](docs/setup.md)
+**[Download ServerByte for Windows (ZIP)](https://github.com/Zenolify/ServerByte/archive/refs/heads/review/serverbyte-v03.zip)** · [Setup help](docs/setup.md)
 
 **First run** — use `Setup-ServerByte.cmd` to choose what to monitor. **Returning users** — use `Start-ServerByte.cmd` to open your saved configuration.
 
@@ -18,7 +18,7 @@ See [mobile installation, optional Web Push and monitoring intervals](docs/mobil
 
 Use the Windows PC you want to monitor. You need a browser and **[Python 3.10 or newer](https://www.python.org/downloads/windows/)** with Tcl/Tk. If Python is already installed, try the wizard first. You can skip Docker, Git, cloud accounts and extra Python packages.
 
-1. **Extract the ZIP.** In File Explorer, right-click the downloaded ZIP and choose **Extract All**. Use a private folder you plan to keep. Open the extracted `ServerByte-review-serverbyte-v2-6-9` folder containing `Setup-ServerByte.cmd`.
+1. **Extract the ZIP.** In File Explorer, right-click the downloaded ZIP and choose **Extract All**. Use a private folder you plan to keep. Open the extracted `ServerByte-review-serverbyte-v03` folder containing `Setup-ServerByte.cmd`.
 2. **Double-click `Setup-ServerByte.cmd`.** Windows may hide the `.cmd` extension. Choose **Setup-ServerByte** on your first run.
 3. **Choose what to monitor.** Leave all boxes unchecked for CPU, RAM and drives only. To add apps, choose **Check this PC** and tick services you recognize. An open port is only a hint. Leave the sign-in option off for now.
 4. **Click Review changes → Save settings → Open desktop app.** New checks only observe. If you already have a configuration, the wizard keeps your existing checks and recovery permissions.
@@ -83,6 +83,8 @@ On Linux, save the example in the project folder and run `python3 server.py --re
 
 The dashboard is already a website. You do not need separate hosting. The address `127.0.0.1` always points to the device you are using, so entering it on your phone will not reach the server.
 
+Open the local dashboard and choose **Remote access** to prepare a [private route or an Access-protected Cloudflare Tunnel](docs/remote-access.md).
+
 **For a private website on your phone or laptop** with Cloudflare One and Caddy, follow the [private access guide](docs/private-access.md#existing-cloudflare-one-or-vpn).
 
 1. Enable [viewer authentication](docs/private-access.md#viewer-access) in ServerByte. Set a random viewer password in the server environment and leave the admin password unset for read-only access. Restart and verify the login prompt locally.
@@ -96,7 +98,7 @@ The dashboard is already a website. You do not need separate hosting. The addres
 ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 username@server-address
 ```
 
-SSH forwarding appears local to ServerByte. Leave the admin password unset for viewer-only access. Never publish the dashboard through public DNS, a reverse proxy on the internet or router port forwarding.
+SSH forwarding appears local to ServerByte. Leave the admin password unset for viewer-only access. Keep the dashboard listener on loopback. For a published hostname, use the Access-protected Cloudflare Tunnel described in the remote access guide.
 
 ## Recovery and privacy
 

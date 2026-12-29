@@ -1,32 +1,10 @@
-body[data-dashboard-theme=glacier] :is(#dashboard,#layout-panel){
-  --blue:#2158be;--tint:#eaf2ff;--dashboard-surface:#fff;--dashboard-panel:#f6f9ff
-}
-body[data-dashboard-theme=forest] :is(#dashboard,#layout-panel){
-  --blue:#226548;--tint:#e1f1e7;--dashboard-surface:#fbfffc;--dashboard-panel:#eff8f2
-}
-body[data-dashboard-theme=violet] :is(#dashboard,#layout-panel){
-  --blue:#6541a4;--tint:#efe9fa;--dashboard-surface:#fefcff;--dashboard-panel:#f7f2fc
-}
-body[data-dashboard-theme=midnight] :is(#dashboard,#layout-panel){
-  color:#e6edf8;--blue:#a3c7ff;--tint:#243955;--muted:#bac9de;--line:#3b506c;
-  --dashboard-surface:#19283e;--dashboard-panel:#20324b
-}
-body[data-dashboard-theme=glacier]:has(#dashboard:not([hidden])){background:#f3f7fd}
-body[data-dashboard-theme=forest]:has(#dashboard:not([hidden])){background:#f0f6f2}
-body[data-dashboard-theme=violet]:has(#dashboard:not([hidden])){background:#f6f2fa}
-body[data-dashboard-theme=midnight]:has(#dashboard:not([hidden])){background:#111d2f}
-body[data-dashboard-theme=midnight]:has(#dashboard:not([hidden])) footer{color:#bac9de}
-body[data-dashboard-theme=midnight] #dashboard>.title button{background:var(--dashboard-panel);border-color:var(--line);color:inherit}
-body[data-dashboard-theme=midnight] #dashboard>.title button:hover{border-color:var(--blue)}
+body[data-dashboard-theme=glacier] { --widget-accent: #86b9ff }
+body[data-dashboard-theme=forest] { --widget-accent: #68d8a1 }
+body[data-dashboard-theme=violet] { --widget-accent: #c0a0ff }
+body[data-dashboard-theme=midnight] { --widget-accent: #a3c7ff }
 #dashboard article,#layout-panel{background:var(--dashboard-surface,white)}
 #dashboard .score-ring::before,#dashboard .dashboard-metrics .track{background:var(--dashboard-surface,white)}
 #dashboard .machine-face{fill:var(--dashboard-surface,white)}
-body[data-dashboard-theme=midnight] #dashboard .score-ring.has-risk{background:conic-gradient(#f39674 var(--score),var(--tint) 0)}
-body[data-dashboard-theme=midnight] #quick-links .pinned-service{background:var(--dashboard-surface)}
-body[data-dashboard-theme=midnight] :is(#dashboard article,#dashboard #quick-links,#layout-panel) :is(button,select,textarea,.button){
-  background:var(--dashboard-panel);border-color:var(--line);color:#e6edf8
-}
-body[data-dashboard-theme=midnight] :is(#dashboard article,#dashboard #quick-links,#layout-panel) :is(button,select,textarea,.button):hover{border-color:var(--blue);background:var(--tint)}
 #layout-panel{max-width:94%;width:min(660px,94%);overflow:auto}
 #layout-panel h3{margin-top:18px}
 #layout-panel h3+p{margin:4px 0 10px}

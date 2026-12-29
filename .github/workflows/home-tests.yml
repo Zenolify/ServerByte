@@ -3,7 +3,7 @@ on:
   push:
     branches: [feature/home-companion]
   pull_request:
-    branches: [main, review/sb-five]
+    branches: [main, review/sb-five, review/serverbyte-v2-6-9]
 permissions:
   contents: read
 jobs:
@@ -21,6 +21,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: python -m pip install "PyJWT[crypto]>=2.12,<3"
       - run: python -m unittest discover -s tests -v
       - run: node --check public/app.js
       - if: hashFiles('public/scene.js') != ''

@@ -13,7 +13,7 @@ class Sessions:
         self.lock = threading.Lock()
         self.records = {}
 
-    def issue(self, host, role, previous):
+    def issue(self, host, role, previous, *, identity=None):
         with self.lock:
             now = monotonic()
             self.records = {key: value for key, value in self.records.items()
@@ -21,7 +21,7 @@ class Sessions:
             if len(self.records) >= self.limit:
                 del self.records[next(iter(self.records))]
             token = secrets.token_urlsafe(32)
-            self.records[host, token] = (now + self.lifetime, role)
+            self.records[host, token] = (now + self.lifetime, role, identity)
             return token
 
     def lookup(self, host, token, *, revoke=False):
@@ -29,11 +29,17 @@ class Sessions:
             record = self.records.get((host, token))
             if record is None:
                 return None
-            expires, role = record
+            expires, role, _ = record
             expired = expires <= monotonic()
             if revoke or expired:
                 del self.records[host, token]
             return None if expired else role
+
+
+    def revoke_identity(self, identity):
+        with self.lock:
+            self.records = {key: value for key, value in self.records.items()
+                            if value[2] != identity}
 
 
 def cookie_name(private):

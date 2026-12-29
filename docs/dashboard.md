@@ -42,3 +42,13 @@ CPU sensors vary. Supported psutil groups include coretemp and k10temp. On Windo
 ## Home shortcuts
 
 On the local admin dashboard, choose **Pin to home** on a service card that has an **Open service** link. Pinned links appear under **Shortcuts** above the widgets. Use **Unpin** in either place to remove one. This browser saves only the selected service names. Each refresh uses the current allowed launch URL from the server. A renamed or removed service loses its visible shortcut. Read-only viewers cannot see or pin launch links.
+
+## Navigate and personalise the portal
+
+The desktop sidebar can collapse to icons. On small screens the navigation moves to the bottom. Press **Ctrl+K** or **Command+K** to find pages, launchable services and your browser bookmarks.
+
+Open **Settings** to choose Glass, Minimal or OLED, set an accent colour or show the mascot on the Dashboard. **Edit layout** still controls widget order, visibility and size, and offers a separate dashboard accent.
+
+Open **Services** to filter configured checks and see their current status. The catalogue can recognise Home Assistant checks by name, including generic HTTP checks named Home Assistant. Administrators can open configured service URLs and pin them to Shortcuts. Viewers see check status without service URLs.
+
+Administrators can create personal HTTP or HTTPS bookmarks in **Settings → Manage bookmarks**. Bookmarks and appearance preferences persist in the browser profile. People using the same browser profile with administrative access share its preferences. Bookmarks and service shortcuts are hidden from viewer sessions.
