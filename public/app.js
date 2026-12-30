@@ -204,6 +204,13 @@ function sparkline(index){
   return '<svg class="resource-trail" aria-hidden="true" viewBox="0 0 150 32" preserveAspectRatio="none"><path fill="none" stroke="currentColor" stroke-width="1.8" d="'+path+'"/></svg>'
 }
 function dashboard(s, services, stale){
+  const summary = $('update-summary')
+  const info = s.updates
+  summary.hidden = !info
+  summary.textContent = info ? [
+    'ServerByte ' + info.current, info.channel, info.state.replaceAll('-', ' '),
+    info.latest && 'Latest ' + info.latest, 'Manage in Update Centre on the server'
+  ].filter(Boolean).join(' · ') : ''
   const v = s.vitals, o = s.settings
   $('server-name').textContent = o.serverName || 'Home server'
   const description = s.readOnly ? '' : [o.location, o.hardware].filter(Boolean).join(' · ')

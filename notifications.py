@@ -175,6 +175,8 @@ class Dispatcher:
     def run(self, stop, report_failure):
         while not stop.is_set():
             with self.wake:
+                if stop.is_set():
+                    return
                 if not self.pending:
                     self.wake.wait(timeout=60)
                     continue

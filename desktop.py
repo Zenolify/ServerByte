@@ -7,17 +7,28 @@ import queue
 import subprocess
 import threading
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import server
 import release_check
 import tray_health
 from windows_tray import Tray
 from windows_widget import MiniWidget
-from windows_updates import label as version_label
+from windows_updates import check_test_build, label as version_label
 
 IMAGE = Path(__file__).resolve().parent / 'public' / 'serverbyte.png'
 URL = 'http://127.0.0.1:8000/'
+UPDATE_ERRORS = (OSError, ValueError, RecursionError, HTTPException, subprocess.SubprocessError)
+UPDATE_STATUS = {
+    'unpublished': 'No release is accessible. For test builds, use the GitHub Actions artifact below.',
+    'unchecked': 'Check for release information.',
+    'checking': 'Checking release information…',
+    'up-to-date': 'This installation is up to date on the selected channel.',
+    'available': 'A newer release is available. Review its notes and choose an upgrade option.',
+    'staging': 'Downloading and verifying signed installers…',
+    'staged': 'A verified installer is ready to review.',
+    'error': 'Could not check the release or verify the signed installers. Check your connection and the installer publisher.',
+}
 BG, CARD, TEXT, MUTED, ACCENT = '#101c30', '#1d304a', '#f2f7ff', '#b6cae1', '#78ebcd'
 
 
@@ -31,9 +42,11 @@ def readings(pet):
     return percent('cpuPercent'), percent('memoryPercent'), percent('diskPercent'), checks
 
 
-def monitor(events, warmup=0, boot_host=None):
+def monitor(events, warmup=0, boot_host=None, updater=None):
     try:
         options = {'boot_host': boot_host} if boot_host is not None else {}
+        if updater is not None:
+            options['installed_updater'] = updater
         server.main(['--require-config', '--docker-warmup', str(warmup)],
                     ready=lambda http, pet: events.put((http, pet)), **options)
     except (SystemExit, Exception):
@@ -59,6 +72,9 @@ class Dashboard:
         self.updater = updater
         self.updates_window = None
         self.updating = False
+        self.update_progress = ''
+        self.pending_handoff = None
+        self.handoff = None
         self.mini = None
         self.health = 'starting'
         self.image = tk.PhotoImage(file=str(IMAGE))
@@ -107,12 +123,11 @@ class Dashboard:
             self.links.append(link)
         tools = row()
         button(tools, 'Mini widget', self.show_mini).pack(side='left')
-        if self.updater is not None:
-            button(tools, 'Installer updates', self.update_options).pack(side='left', padx=6)
         footer = row()
         self.hide_button = button(footer, 'Minimise to tray', self.hide)
         self.hide_button.pack(side='left')
-        self.update_button = button(footer, 'Check for updates', self.check_updates)
+        self.update_button = button(
+            footer, 'Update centre' if self.updater is not None else 'Check for updates', self.check_updates)
         self.update_button.pack(side='left', padx=6)
         self.exit_button = button(footer, 'Exit ServerByte', self.exit)
         self.exit_button.pack(side='right')
@@ -122,7 +137,9 @@ class Dashboard:
             self.fallback()
         root.protocol('WM_DELETE_WINDOW', self.hide)
         root.bind('<Unmap>', self.minimised)
-        threading.Thread(target=monitor, args=(self.events, warmup, boot_host), daemon=True).start()
+        self.monitor_thread = threading.Thread(target=monitor, args=(self.events, warmup, boot_host, updater),
+                                               daemon=True)
+        self.monitor_thread.start()
         if mini:
             self.show_mini()
         if self.updater is not None:
@@ -172,11 +189,22 @@ class Dashboard:
         if messagebox.askyesno('Exit ServerByte?', 'Stop this monitor and its dashboard?'):
             self.stop()
 
-    def stop(self):
+    def stop(self, handoff=None):
+        self.pending_handoff = handoff
         self.stopping = True
-        self.status.configure(text='Stopping…')
+        self.status.configure(text='Stopping and waiting for the monitor to finish…')
         self.set_health('stopping')
-        threading.Thread(target=self.http.shutdown, daemon=True).start()
+        if self.updater is not None:
+            self.refresh_updates()
+        http = self.http
+
+        def shutdown():
+            try:
+                http.shutdown()
+            except Exception:
+                self.events.put('shutdown error')
+
+        threading.Thread(target=shutdown, daemon=True).start()
 
     def show_mini(self):
         if self.mini is None or not self.mini.window.winfo_exists():
@@ -194,43 +222,115 @@ class Dashboard:
                          available)
 
     def update_options(self):
+        if self.stopping:
+            return
         if self.updates_window is not None and self.updates_window.winfo_exists():
             self.updates_window.lift()
             return
         window = self.updates_window = tk.Toplevel(self.root)
-        window.title('ServerByte installer updates')
-        window.configure(padx=16, pady=14)
-        window.resizable(False, False)
+        window.title('ServerByte update centre')
+        window.configure(padx=18, pady=16)
+        window.minsize(530, 520)
+        ttk.Label(window, text='Update centre', font=('Segoe UI', 16, 'bold')).pack(anchor='w')
+        self.update_versions = ttk.Label(window)
+        self.update_versions.pack(anchor='w', pady=(4, 12))
+
+        settings = ttk.Frame(window)
+        settings.pack(fill='x')
+        ttk.Label(settings, text='Release channel').pack(side='left', padx=(0, 8))
+        channel = tk.StringVar(window, self.updater.channel())
+        self.update_channel = ttk.Combobox(settings, textvariable=channel, values=('stable', 'beta'),
+                                          state='readonly', width=12)
+        self.update_channel.pack(side='left')
+        self.update_channel.bind('<<ComboboxSelected>>', lambda _event: set_channel())
+
+        def set_channel():
+            try:
+                self.updater.set_channel(channel.get())
+            except (OSError, ValueError):
+                channel.set(self.updater.channel())
+                messagebox.showerror(window.title(), 'Could not save the release channel.', parent=window)
+            self.update_progress = ''
+            self.refresh_updates()
+
         automatic = tk.BooleanVar(window, self.updater.automatic())
 
-        def preference():
+        def set_automatic():
             try:
                 self.updater.set_automatic(automatic.get())
             except (OSError, ValueError):
-                messagebox.showerror(window.title(), 'Could not save the update preference.', parent=window)
                 automatic.set(self.updater.automatic())
-                return
-            if automatic.get():
-                self.stage_update()
+                messagebox.showerror(window.title(), 'Could not save the staging preference.', parent=window)
             self.refresh_updates()
 
-        tk.Checkbutton(window, text='Check and download signed installers automatically',
-                       variable=automatic, command=preference).pack(anchor='w')
-        tk.Label(window, wraplength=350, justify='left',
-                 text='Updates are staged once a day while ServerByte is open. Both installing and rolling back require your approval.').pack(anchor='w', pady=6)
-        self.stage_button = tk.Button(window, text='Check and download now', command=self.stage_update)
-        self.stage_button.pack(anchor='w')
-        self.update_actions = tk.Frame(window)
-        self.update_actions.pack(fill='x', pady=(6, 0))
+        self.automatic_check = ttk.Checkbutton(window, text='Automatically download and verify signed installers',
+                                               variable=automatic, command=set_automatic)
+        self.automatic_check.pack(anchor='w', pady=(8, 2))
+        ttk.Label(window, text='With this enabled, ServerByte can stage signed installers on demand and once a day while it runs.',
+                  wraplength=500).pack(anchor='w')
+        self.stage_button = ttk.Button(window, text='Check for updates', command=self.stage_update)
+        self.stage_button.pack(anchor='w', pady=(8, 4))
+        self.update_status = ttk.Label(window, wraplength=500)
+        self.update_status.pack(anchor='w', pady=(4, 0))
+        self.progress_bar = ttk.Progressbar(window, mode='indeterminate')
+        self.progress_bar.pack(fill='x', pady=(4, 10))
+
+        ttk.Label(window, text='Release notes').pack(anchor='w')
+        notes = ttk.Frame(window)
+        notes.pack(fill='both', expand=True, pady=(2, 8))
+        scrollbar = ttk.Scrollbar(notes)
+        scrollbar.pack(side='right', fill='y')
+        self.release_notes = tk.Text(notes, width=65, height=8, wrap='word', state='disabled',
+                                     yscrollcommand=scrollbar.set, font=('Segoe UI', 10))
+        self.release_notes.pack(side='left', fill='both', expand=True)
+        scrollbar.configure(command=self.release_notes.yview)
+        self.update_actions = ttk.Frame(window)
+        self.update_actions.pack(fill='x', pady=(4, 6))
+        ttk.Separator(window).pack(fill='x', pady=4)
+
+        ttk.Label(window, wraplength=500, justify='left',
+                  text='For unsigned test builds, select the extracted installer and paste the SHA-256 from the Actions run summary. '
+                       'Open the installer yourself after backup. Windows will '
+                       'ask for elevation. Keep the backup private.').pack(anchor='w', pady=(4, 6))
+        manual = ttk.Frame(window)
+        manual.pack(fill='x')
+        self.manual_button = ttk.Button(manual, text='Verify test build and back up',
+                                        command=self.manual_upgrade)
+        self.manual_button.pack(side='left', padx=(0, 8))
+        ttk.Button(manual, text='Open GitHub Actions', command=self.open_builds).pack(side='left')
         self.refresh_updates()
+
+    def open_builds(self):
+        url = 'https://github.com/Zenolify/ServerByte/actions/workflows/windows-installer.yml'
+        try:
+            os.startfile(url)
+        except OSError:
+            messagebox.showerror('Open GitHub Actions', url, parent=self.updates_window)
 
     def refresh_updates(self):
         window = self.updates_window
         if window is None or not window.winfo_exists():
             return
-        available = self.updater.automatic() and not self.updating
-        self.stage_button.configure(state='normal' if available else 'disabled',
-                                    text='Checking and verifying…' if self.updating else 'Check and download now')
+        status = self.updater.status()
+        current, latest = status['current'] or 'Unknown', status['latest'] or 'Unchecked'
+        self.update_versions.configure(text=f'Installed version  {current}    •    Latest release  {latest}')
+        status_text = ('Stopping and waiting for the monitor to finish…' if self.stopping else
+                       self.update_progress or UPDATE_STATUS.get(status['state'], UPDATE_STATUS['unchecked']))
+        self.update_status.configure(text=status_text)
+        busy = self.updating or self.stopping
+        self.update_channel.configure(state='disabled' if busy else 'readonly')
+        self.automatic_check.configure(state='disabled' if busy else 'normal')
+        self.stage_button.configure(state='disabled' if busy else 'normal',
+                                    text='Check and stage signed installers' if self.updater.automatic()
+                                    else 'Check for updates')
+        can_exit = not busy and self.http is not None
+        self.manual_button.configure(state='normal' if can_exit else 'disabled')
+        notes = status['notes'] or 'Release notes are unavailable.'
+        if self.release_notes.get('1.0', 'end-1c') != notes:
+            self.release_notes.configure(state='normal')
+            self.release_notes.delete('1.0', 'end')
+            self.release_notes.insert('1.0', notes)
+            self.release_notes.configure(state='disabled')
         for button in self.update_actions.winfo_children():
             button.destroy()
         try:
@@ -238,90 +338,105 @@ class Dashboard:
         except (OSError, ValueError):
             return
         for action, version in (('Install', update), ('Roll back to', rollback)):
-            if version is not None:
-                tk.Button(self.update_actions, text=f'{action} {version_label(version)}',
-                          state='disabled' if self.updating else 'normal',
-                          command=lambda action=action, version=version: self.launch_update(action, version)).pack(anchor='w')
+            if version is not None and version >= (0, 3, 1):
+                ttk.Button(self.update_actions, text=f'{action} {version_label(version)}',
+                           state='normal' if can_exit else 'disabled',
+                           command=lambda action=action, version=version: self.launch_update(action, version)
+                           ).pack(side='left', padx=(0, 8))
 
     def automatic_tick(self):
-        if self.http and self.updater.due():
+        if self.http and self.updater.automatic() and self.updater.due():
             self.stage_update(automatic=True)
         self.root.after(60 * 60 * 1000 if self.http else 1500, self.automatic_tick)
 
     def stage_update(self, automatic=False):
-        if self.updating or self.stopping or not self.updater.automatic():
+        if self.updating or self.stopping:
             return
         self.updating = True
+        self.update_progress = UPDATE_STATUS['checking']
         self.refresh_updates()
         result = queue.SimpleQueue()
 
+        def progress(status):
+            result.put(('progress', status))
+
         def worker():
             try:
-                result.put((True, self.updater.check()))
-            except (OSError, ValueError, RecursionError, HTTPException, subprocess.SubprocessError):
-                result.put((False, None))
+                version = self.updater.check(progress=progress, manual=not automatic)
+            except UPDATE_ERRORS:
+                result.put(('failed', None))
+            else:
+                result.put(('finished', version))
 
         def finish():
             try:
-                success, version = result.get_nowait()
+                while True:
+                    state, payload = result.get_nowait()
+                    if state != 'progress':
+                        break
+                    self.update_progress = payload
             except queue.Empty:
-                self.root.after(250, finish)
+                if self.updates_window is not None and self.updates_window.winfo_exists():
+                    self.update_status.configure(text=self.update_progress)
+                    self.progress_bar.step(8)
+                self.root.after(150, finish)
                 return
             self.updating = False
+            self.update_progress = UPDATE_STATUS['error'] if state == 'failed' else ''
             self.refresh_updates()
-            if self.stopping:
-                return
-            if automatic:
-                if success and version and self.tray:
-                    self.tray.balloon('A verified ServerByte installer is ready to review.')
-            elif self.updates_window and self.updates_window.winfo_exists():
-                text = ('A verified installer is ready.' if version else 'No newer stable release was found.') if success else (
-                    'A signed update and rollback installer could not be verified. Check GitHub access and the publisher signature.')
-                messagebox.showinfo('ServerByte installer updates', text, parent=self.updates_window)
+            if self.updates_window is not None and self.updates_window.winfo_exists():
+                self.progress_bar.configure(value=0)
+            if not self.stopping and automatic and state == 'finished' and payload and self.tray:
+                self.tray.balloon('A verified ServerByte installer is ready to review.')
 
         threading.Thread(target=worker, daemon=True).start()
-        self.root.after(250, finish)
+        self.root.after(150, finish)
 
     def launch_update(self, action, version):
         if self.stopping or not self.http or self.updating:
             return
-        window = self.updates_window
         approved = messagebox.askyesno(
-            'Run ServerByte installer?',
-            f'{action} ServerByte {version_label(version)}? This opens the Windows installer and closes this desktop monitor.',
-            parent=window)
-        if not approved:
+            'Run verified ServerByte installer?',
+            f'{action} ServerByte {version_label(version)}? ServerByte will stop the monitor and back up your private '
+            'configuration and data before opening the verified Windows installer. If the post-install health check '
+            'fails, you can separately approve opening the verified previous installer.',
+            parent=self.updates_window)
+        if approved and not self.stopping and self.http and not self.updating:
+            self.stop(('signed', version))
+
+    def manual_upgrade(self):
+        if self.stopping or not self.http or self.updating:
             return
-        self.updating = True
-        self.refresh_updates()
-        result = queue.SimpleQueue()
-
-        def worker():
-            try:
-                self.updater.launch(version)
-            except (OSError, ValueError, subprocess.SubprocessError):
-                result.put(False)
-            else:
-                result.put(True)
-
-        def finish():
-            try:
-                launched = result.get_nowait()
-            except queue.Empty:
-                self.root.after(250, finish)
-                return
-            self.updating = False
-            self.refresh_updates()
-            if launched:
-                self.stop()
-            else:
-                messagebox.showinfo('Installer did not start', 'Windows did not launch the verified installer.',
-                                    parent=window if window.winfo_exists() else self.root)
-
-        threading.Thread(target=worker, daemon=True).start()
-        self.root.after(250, finish)
+        window = self.updates_window
+        chosen = filedialog.askopenfilename(parent=window, title='Select the extracted test installer',
+                                             filetypes=[('ServerByte installer', 'ServerByte-*-Windows.exe')])
+        if not chosen:
+            return
+        expected = simpledialog.askstring('Verify test build',
+            'Paste the installer SHA-256 from the trusted GitHub Actions run summary.', parent=window)
+        if expected is None:
+            return
+        try:
+            target = check_test_build(Path(chosen), expected.strip(), self.updater.status()['current'])
+        except (ValueError, OSError):
+            messagebox.showerror('Build check failed',
+                'Check the original filename, SHA-256 and version. Select a different build from 0.3.1 onwards.',
+                parent=window)
+            return
+        approved = messagebox.askyesno(
+            'Back up and exit for manual upgrade?',
+            f'The checksum matches. Publisher identity is unverified. Back up and stop for {target}? '
+            'Wait for the backup confirmation, then open the same file yourself if you trust its source. '
+            'Windows will ask for elevation. Keep the backup private because it may contain credentials.',
+            parent=window)
+        if approved and not self.stopping and self.http and not self.updating:
+            self.stop(('manual', target))
 
     def check_updates(self):
+        if self.updater is not None:
+            self.show()
+            self.update_options()
+            return
         if self.checking_updates or self.stopping:
             return
         self.checking_updates = True
@@ -406,7 +521,23 @@ class Dashboard:
             pass
         else:
             if isinstance(event, str):
+                if event == 'shutdown error':
+                    self.pending_handoff = None
+                    self.stopping = False
+                    if self.updater is not None:
+                        self.refresh_updates()
+                    messagebox.showerror('Could not stop ServerByte', 'ServerByte could not stop safely.', parent=self.root)
+                    self.root.after(250, self.tick)
+                    return
                 self.http = None
+                if self.stopping:
+                    if event == 'stopped':
+                        self.handoff = self.pending_handoff
+                    elif self.pending_handoff:
+                        self.failed = True
+                        messagebox.showerror('Could not stop ServerByte',
+                                             'Shutdown did not finish safely. The upgrade could not proceed.',
+                                             parent=self.root)
                 if not self.stopping:
                     self.failed = True
                     self.show()
@@ -425,6 +556,8 @@ class Dashboard:
                     self.show()
             for link in self.links:
                 link.configure(state='normal')
+            if getattr(self, 'updater', None) is not None:
+                self.refresh_updates()
         self.root.after(250, self.tick)
 
 
@@ -449,6 +582,9 @@ def main(*, start_hidden=None, warmup=0, boot_host=None, updater=None, mini=Fals
             dashboard.tray.close()
     if dashboard.failed:
         raise SystemExit(1)
+    if dashboard.handoff is not None:
+        dashboard.monitor_thread.join()
+    return dashboard.handoff
 
 
 if __name__ == '__main__':

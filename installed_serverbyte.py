@@ -1,5 +1,7 @@
 """Entry point for the opt-in Windows installer build."""
 import argparse
+import ctypes
+import subprocess
 import os
 from pathlib import Path
 import sys
@@ -13,7 +15,9 @@ from settings_env import setting
 from setup_wizard import Wizard
 import windows_service
 from windows_host import BootHost
-from windows_updates import Updates
+from controller import single_instance
+from installed_upgrade import InstalledUpdates, TITLE
+import upgrade_backup
 
 
 def state_directory(local_appdata):
@@ -49,6 +53,7 @@ def main():
     mode.add_argument('--windows-service', action='store_true', help=argparse.SUPPRESS)
     mode.add_argument('--service-dashboard', action='store_true')
     mode.add_argument('--setup', action='store_true')
+    mode.add_argument('--after-upgrade', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--tray', action='store_true')
     parser.add_argument('--mini', action='store_true')
     parser.add_argument('--docker-warmup', type=int, default=0)
@@ -67,11 +72,31 @@ def main():
         messagebox.showerror('ServerByte setup', 'Check your private configuration and data locations.', parent=window)
         window.destroy()
         return 1
+    if options.after_upgrade and ctypes.windll.shell32.IsUserAnAdmin():
+        messagebox.showwarning(TITLE, 'Open ServerByte as your regular Windows user to finish the upgrade.')
+        return 1
+    try:
+        pending = upgrade_backup.pending(root)
+        if options.setup and pending:
+            messagebox.showwarning(TITLE, 'Start ServerByte normally to finish the pending upgrade before Setup.')
+            return 1
+        if pending or not options.setup and (setting('CONFIG') is not None or config.exists()):
+            with single_instance('ServerByte-Installed-v1'):
+                return run_monitor(options, root, config, data)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        messagebox.showerror(TITLE, 'ServerByte could not start or finish the upgrade safely. '
+                             'Close other instances, check free space and keep the private backup. '
+                             'Retry from Start as the same user.')
+        return 1
     if options.setup or setting('CONFIG') is None and not config.exists():
         if options.tray and not options.setup:
             return 0  # A first sign-in launch does not open a setup window.
         setup(root, Path(sys.executable))
         return 0
+    return 1
+
+
+def run_monitor(options, root, config, data):
     # Set defaults only after the wizard has written a configuration. Preserve
     # explicit values, including legacy credentials and custom data locations.
     if setting('CONFIG') is None:
@@ -82,8 +107,22 @@ def main():
         boot_host = BootHost()
     except (OSError, AttributeError):
         boot_host = None
-    desktop.main(start_hidden=options.tray, warmup=options.docker_warmup, mini=options.mini,
-                 boot_host=boot_host, updater=Updates(root, Path(sys.executable)))
+    updater = InstalledUpdates(root, Path(sys.executable), config, data)
+    try:
+        if not updater.begin():
+            return 1
+        action = desktop.main(start_hidden=options.tray, warmup=options.docker_warmup,
+                              mini=options.mini, boot_host=boot_host, updater=updater)
+    except (SystemExit, Exception):
+        if not updater.checking_startup:
+            raise
+        updater.recover()
+        return 1
+    if updater.checking_startup:
+        updater.recover()
+        return 1
+    if action:
+        updater.handoff(action)
     return 0
 
 

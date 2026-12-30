@@ -11,15 +11,13 @@ The tray icon summarizes cached telemetry. Its tooltip gives the status in words
 
 Windows can show a notification when the aggregate state changes to a warning or outage, or returns directly to normal. Notification text is generic to protect service names and telemetry on the lock screen. Windows notification settings and Do Not Disturb determine delivery. Use the local dashboard to see details.
 
-**Check for updates** is a manual metadata check. It compares the build's project version with the latest stable release tag. Open the release page if you want to inspect the release. The check only reads metadata and can be unavailable when no stable release is published, a proxy is required, or GitHub is unreachable.
+In a source checkout, **Check for updates** is a manual metadata check. It compares the build's project version with the latest stable release tag. Open the release page if you want to inspect the release. The check only reads metadata and can be unavailable when no stable release is published, a proxy is required, or GitHub is unreachable.
 
 ### Mini widget and signed installer updates
 
 Open **Mini widget** in the desktop window for a compact always-on-top panel showing cached CPU, memory, data disk usage and service checks. Use its close button or Escape to dismiss it. Add `--mini` to an installed or portable desktop launch to open it automatically.
 
-In a signed installation, open **Installer updates** and enable automatic checking and downloading if desired. This is off by default. The desktop checks GitHub for a stable release about once a day while monitoring. Downloaded installers are stored in your private ServerByte updates folder. The update must have a matching GitHub SHA-256 digest, a valid Windows Authenticode signature and a signed file version matching the release. It must use the same signing certificate as your installed app. Both releases need published signed installer assets with version resources and GitHub digests. Certificate changes require a manually obtained trusted installer before automatic staging can resume. Unsigned test builds only support the manual metadata check.
-
-ServerByte stages the installer for your running release before offering a newer version, so the previous release stays available for rollback after the upgrade. If that installer cannot be verified or downloaded, staging stops. Select **Install** or **Roll back to** and confirm to open the corresponding installer. Windows may ask for administrator approval. The desktop closes after the installer opens. Relaunch ServerByte when the wizard finishes. Rollback changes the installed program version and keeps your settings and monitoring data. Use the installer task choices to review boot monitoring and shortcuts before applying changes.
+For installed builds, follow the [Update centre and Windows upgrade guide](update-centre.md). It covers unsigned test builds, optional signed staging, channel selection, private snapshots and rollback.
 
 ## Build a standalone Windows installer
 

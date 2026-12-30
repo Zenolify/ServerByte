@@ -476,6 +476,10 @@ class Handler(SimpleHTTPRequestHandler):
                 state = {**self.pet.snapshot(), **self.pet.station.snapshot(view)}
                 if view in ('monitor', 'developer'):
                     state['localHardware'] = self.pet.station.insights.snapshot()
+            if not self.viewer and view in ('dashboard', 'all'):
+                updater = getattr(self.server, 'installed_updater', None)
+                if updater is not None:
+                    state['updates'] = updater.dashboard_status()
             if not state['vitals']['hostFresh'] and 'network' in state:
                 state['network'] = [None, None]
             if self.access.sessions:
@@ -649,7 +653,7 @@ class DashboardServer(ThreadingHTTPServer):
         super().server_bind()
 
 
-def main(argv=None, *, ready=None, browser_setup=None, service_mode=False, stop_event=None, boot_host=None):
+def main(argv=None, *, ready=None, browser_setup=None, service_mode=False, stop_event=None, boot_host=None, installed_updater=None):
     parser = argparse.ArgumentParser(description='Run the ServerByte snow globe.')
     parser.add_argument('--host', default='127.0.0.1', choices=['127.0.0.1'])
     parser.add_argument('--port', type=int, default=8000)
@@ -678,54 +682,72 @@ def main(argv=None, *, ready=None, browser_setup=None, service_mode=False, stop_
             if service_mode:
                 serve(args, cfg, access, ready=ready, stop_event=stop_event)
             else:
-                serve(args, cfg, access, ready=ready, boot_host=boot_host)
+                serve(args, cfg, access, ready=ready, boot_host=boot_host, installed_updater=installed_updater)
     except BlockingIOError:
         parser.error('Another recovery controller is active. Stop it before starting this instance.')
     except sqlite3.Error:
         parser.error('Cannot open the monitor database. Check for another instance or storage errors.')
 
 
-def serve(args, cfg, access, *, ready=None, stop_event=None, boot_host=None):
+def serve(args, cfg, access, *, ready=None, stop_event=None, boot_host=None, installed_updater=None):
     pet = Pet(Path(setting('DATA_DIR', ROOT / '.data')), boot_host=boot_host)
     pet.station = Station(pet, cfg, docker_warmup=args.docker_warmup)
     service = stop_event is not None
     handler = partial(Handler, pet=pet, access=access, service_mode=service,
                       require_config=getattr(args, 'require_config', False))
-    with DashboardServer((args.host, args.port), handler) as server:
-        # ThreadingMixIn waits for non-daemon handlers when closing the service.
-        if not service:
-            from admin_tools import AdminTools
-            server.admin_tools = AdminTools(pet.station, port=server.server_port)
-        server.daemon_threads = not service
-        workers = [threading.Thread(target=pet.sample_loop, args=(pet.station.pulse,), daemon=True),
-                   threading.Thread(target=pet.station.run, daemon=True)]
-        if not service:
-            workers.append(threading.Thread(target=pet.station.background, daemon=True))
-        for worker in workers:
-            worker.start()
-        if not service:
-            threading.Thread(target=pet.note_loop, args=(args.note_interval,), daemon=True).start()
-        if not service and pet.trigger.key:
-            threading.Thread(target=pet.trigger.run_loop, daemon=True).start()
-        print(f'ServerByte is listening at http://{args.host}:{server.server_port}', flush=True)
-        try:
+    gate = threading.Event()
+    workers = []
+
+    def start(target, *arguments):
+        def run():
+            gate.wait()
+            if not pet.stop.is_set():
+                target(*arguments)
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        workers.append(worker)
+
+    try:
+        with DashboardServer((args.host, args.port), handler) as server:
+            if not service:
+                from admin_tools import AdminTools
+                server.admin_tools = AdminTools(pet.station, port=server.server_port)
+            # Join active HTTP handlers before a snapshot or service shutdown.
+            server.daemon_threads = not service and installed_updater is None
+            if installed_updater is not None:
+                server.installed_updater = installed_updater
+            start(pet.sample_loop, pet.station.pulse)
+            start(pet.station.run)
+            if not service:
+                start(pet.station.background)
+                start(pet.note_loop, args.note_interval)
+                if pet.trigger.key:
+                    start(pet.trigger.run_loop)
+            print(f'ServerByte is listening at http://{args.host}:{server.server_port}', flush=True)
+            if installed_updater is not None:
+                installed_updater.startup_check(pet.station)
             if ready is not None:
                 ready(server, pet)
+            if installed_updater is not None:
+                installed_updater.accept_startup()
+            gate.set()
             if service:
                 server.timeout = 0.5
                 while not stop_event.is_set():
                     server.handle_request()
             else:
                 server.serve_forever(poll_interval=2)
-        except KeyboardInterrupt:
-            pass
-        finally:
-            pet.stop.set()
-            if service:
-                for worker in workers:
-                    worker.join()
-                server.server_close()
-                pet.station.db.close()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        pet.stop.set()
+        gate.set()
+        if installed_updater is not None:
+            pet.station.drain(workers)
+        elif service:
+            for worker in workers:
+                worker.join()
+            pet.station.db.close()
 
 
 if __name__ == '__main__':
