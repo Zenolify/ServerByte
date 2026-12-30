@@ -123,6 +123,8 @@ function loadPins(){
   return new Set()
 }
 let pins=loadPins()
+const expandedServices=new Set()
+let serviceDetailsAvailable=true
 function launchLink(url, readOnly, label='Open service', icon=''){
   if(readOnly || typeof url!=='string')return ''
   try {
@@ -140,6 +142,12 @@ function pinButton(name){
     (pinned?'Unpin':'Pin to home')+'</button>'
 }
 function renderShortcuts(services, readOnly){
+  expandedServices.clear()
+  if(!readOnly){
+    for(const drilldown of $('dashboard-services').querySelectorAll('.service-drilldown[open]')){
+      expandedServices.add(drilldown.dataset.service)
+    }
+  }
   const byName=new Map(services)
   const links=[]
   if(!readOnly)for(const name of pins){
@@ -170,7 +178,7 @@ const uptimeHour = new Intl.DateTimeFormat(undefined, {
 })
 const uptimeLabels = new Map()
 function serviceUptime(history){
-  if(!history)return ''
+  if(!history)return {overview:'', detail:''}
   let hours=uptimeLabels.get(history.start)
   if(!hours){
     hours=Array.from({length:24}, (_,index) => uptimeHour.format((history.start + index * 3600) * 1000))
@@ -178,7 +186,7 @@ function serviceUptime(history){
     uptimeLabels.set(history.start,hours)
   }
   let passed=0, total=0
-  const buckets=history.buckets.map((bucket,index) => {
+  const results=history.buckets.map((bucket,index) => {
     let status='gap', result='No checks'
     if(bucket){
       const [successes,checks]=bucket
@@ -187,15 +195,46 @@ function serviceUptime(history){
       status=successes===checks?'pass':successes===0?'fail':'mixed'
       result=successes+' of '+checks+' checks passed'
     }
-    const label=esc(hours[index]+' · '+result)
-    return '<span class="uptime-bucket" data-status="'+status+'" role="img" aria-label="'+label+'" title="'+label+'"></span>'
-  }).join('')
+    return {status, label:esc(hours[index]+' · '+result)}
+  })
+  const buckets=results.map(({status,label}) =>
+    '<span class="uptime-bucket" data-status="'+status+'" role="img" aria-label="'+label+'" title="'+label+'"></span>').join('')
   const summary=total?passed+' of '+total+' checks passed':'No checks recorded'
-  return '<div class="service-uptime"><span>Last 24 hours · '+summary+'</span>'+
-    '<div class="uptime-buckets" role="group" aria-label="Hourly check results">'+buckets+'</div></div>'
+  return {
+    overview:'<div class="service-uptime"><span>Last 24 hours · '+summary+'</span>'+
+      '<div class="uptime-buckets" role="group" aria-label="Hourly check results">'+buckets+'</div></div>',
+    detail:'<div class="uptime-legend">Green means all checks passed, red means all failed, and amber means mixed results. Gaps mean no checks were recorded.</div>'+
+      '<ol class="uptime-history-list" aria-label="Last 24 hours by hour">'+results.map(({label}) => '<li>'+label+'</li>').join('')+'</ol>',
+  }
+}
+function serviceDrilldown(name,item,historyDetail){
+  const a=item.activity
+  const metrics={
+    immich: [['New assets',a.newAssets],['Active jobs',a.activeJobs],['Failed jobs',a.failedJobs]],
+    jellyfin: [['Active streams',a.streams],['Transcoding streams',a.transcoding],
+      ['Transcode bitrate',Number.isFinite(a.bitrateBps)?(a.bitrateBps/1e6).toFixed(1)+' Mb/s':null]],
+    minecraft: [['Player slots available',Number.isFinite(a.playersMax) && Number.isFinite(a.playersOnline)?
+      Math.max(0,a.playersMax-a.playersOnline):null],['Player capacity',a.playersMax]],
+    nextcloud: [['Storage used',Number.isFinite(a.storageBytes)?bytes(a.storageBytes):null],
+      ['Sync errors',a.syncFailures],['Last sync',Number.isFinite(a.lastSync)?new Date(a.lastSync*1000).toLocaleString():null]],
+    caddy: [['TLS certificate days remaining',a.certificateDays]],
+    cloudflared: [['Tunnel status',a.tunnelReady==null?null:a.tunnelReady?'Ready':'Unavailable']],
+    syncthing: [['Peer completion',Number.isFinite(a.syncPercent)?(a.syncPercent>99.9 && a.syncPercent<100?'<100%':pct(a.syncPercent)):null]],
+    kopia: [['Last successful snapshot',Number.isFinite(a.lastBackup)?new Date(a.lastBackup*1000).toLocaleString():null]],
+    heartbeat: [['Heartbeat age',Number.isFinite(a.ageSeconds)?age(a.ageSeconds):null]],
+    tinsel: [['Spotify configuration',a.spotifyConfigured==null?null:a.spotifyConfigured?'Configured':'Setup needed']],
+  }
+  const rows=(Object.hasOwn(metrics,item.kind)?metrics[item.kind]:[])
+    .filter(([,value])=>value!=null)
+    .map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')
+  if(!rows && !historyDetail)return ''
+  return '<details class="service-drilldown" data-service="'+esc(name)+'"'+(expandedServices.has(name)?' open':'')+'>'+
+    '<summary>Service details</summary>'+(rows?'<dl>'+rows+'</dl>':'')+historyDetail+'</details>'
 }
 function serviceCard(name, item, readOnly){
   const link=launchLink(item.launchUrl,readOnly)
+  const showDrilldown=!readOnly && serviceDetailsAvailable
+  const history=serviceUptime(showDrilldown?item.uptimeHistory:null)
   const activity = item.activity
   const count = (value, units) => value == null ? '' : value+' '+units
   const stats = {
@@ -214,11 +253,18 @@ function serviceCard(name, item, readOnly){
   const label = Object.hasOwn(serviceNames, item.kind)?serviceNames[item.kind]:'Service check'
   return '<div class="service-card"><div class="line"><h3>'+dashboardStyle.icon(name,item.kind)+esc(name)+'</h3>'+serviceStatus(item)+'</div><small>'+label+'</small>'+
     (chips.length?'<div class="service-activity">'+chips.map(chip => tag(chip)).join('')+'</div>':'')+
-    '<p>'+esc(serviceDetails(item))+'</p>'+(readOnly?'':serviceUptime(item.uptimeHistory))+(link?'<div class="service-links">'+link+pinButton(name)+'</div>':'')+'</div>'
+    '<p>'+esc(serviceDetails(item))+'</p>'+history.overview+(link?'<div class="service-links">'+link+pinButton(name)+'</div>':'')+
+    (showDrilldown?serviceDrilldown(name,item,history.detail):'')+'</div>'
 }
 // A bounded browser-only trace uses existing dashboard refreshes. Gaps stay visible.
 const resourceTrail=[]
-window.addEventListener('serverbyte:disconnected',()=>{resourceTrail.length=0})
+window.addEventListener('serverbyte:disconnected',()=>{
+  resourceTrail.length=0
+  serviceDetailsAvailable=false
+  expandedServices.clear()
+  for(const detail of $('dashboard-services').querySelectorAll('.service-drilldown, .service-uptime'))detail.remove()
+  fragments.delete('dashboard-services')
+})
 function sparkline(index){
   if(resourceTrail.length<2)return ''
   let path='', pen='M', last=0
@@ -452,6 +498,7 @@ async function refresh(){
   try{
     const next=await api('state?view='+view,null,controller.signal)
     if(id!==requestId)return
+    if(next.readOnly && state && !state.readOnly)renderShortcuts(Object.entries(next.services),true)
     document.body.dataset.access=next.readOnly?'viewer':'admin'
     dashboardStyle.setAccess(!next.readOnly)
     window.serverByteAdminTools?.setEnabled(!next.readOnly)
@@ -469,6 +516,7 @@ async function refresh(){
     const diagnostics=view==='diagnostics'?await api('diagnostics',null,controller.signal):null
     if(id!==requestId)return
     state=next
+    serviceDetailsAvailable=true
     render()
     portal.setState(next, view)
     if(view==='diagnostics')renderDiagnostics(next, diagnostics)

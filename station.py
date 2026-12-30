@@ -497,7 +497,12 @@ class Station:
             if view == 'dashboard':
                 data['peers'] = self.peers
                 if dashboard_uptime:
-                    for name, history in self._dashboard_uptime().items():
+                    try:
+                        histories = self._dashboard_uptime()
+                    except sqlite3.Error:
+                        # Keep current readings available if optional history is unreadable.
+                        histories = {}
+                    for name, history in histories.items():
                         services[name]['uptimeHistory'] = history
             if view in ('all', 'monitor'):
                 data.update(drives=self.drives, docker=self.docker, containers=self.containers, peers=self.peers)

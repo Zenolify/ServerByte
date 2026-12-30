@@ -88,6 +88,12 @@ class HomeTests(unittest.TestCase):
         self.assertNotIn('uptimeHistory', services['Service 31'])
         self.assertNotIn('Removed', services)
 
+    def test_unavailable_history_preserves_current_readings(self):
+        expected = self.s.snapshot('dashboard')['services']
+        with patch.object(self.s, '_dashboard_uptime', side_effect=sqlite3.OperationalError('busy')):
+            self.assertEqual(self.s.snapshot('dashboard', dashboard_uptime=True)['services'], expected)
+        self.assertIn('uptimeHistory', self.s.snapshot('dashboard', dashboard_uptime=True)['services']['TV'])
+
     def test_dashboard_uptime_cache_reuses_one_query_and_expires(self):
         statements = []
         self.s.db.set_trace_callback(statements.append)

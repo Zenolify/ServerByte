@@ -223,3 +223,33 @@ body[data-portal-theme] #dashboard .dashboard-title { margin-block: clamp(26px, 
 .uptime-bucket[data-status=pass] { background: #278758; }
 .uptime-bucket[data-status=fail] { background: #cd4d66; }
 .uptime-bucket[data-status=mixed] { background: #b98627; }
+
+.service-drilldown {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.service-drilldown summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.service-drilldown dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+.service-drilldown dt,
+.uptime-legend,
+.uptime-history-list {
+  color: var(--muted);
+}
+.service-drilldown dd { margin: 2px 0 0; }
+.uptime-legend { margin-top: 10px; }
+.uptime-history-list {
+  max-height: 180px;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding-inline-start: 24px;
+}

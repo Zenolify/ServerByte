@@ -74,8 +74,20 @@ function initDashboardPersonalization({$, esc, update, toast}){
     const preset = layoutPreset(entry.preset)
     layouts.set(id, {name, preset, widgets: normalizeWidgets(entry.widgets,preset)})
   }
-  const savedActive = layoutId(layoutName(savedLayouts?.active))
-  let activeLayout = layouts.has(savedActive) ? savedActive : defaultLayout
+  function availableLayout(value){
+    const id = layoutId(layoutName(value))
+    return layouts.has(id) ? id : defaultLayout
+  }
+  const narrowScreen = window.matchMedia('(max-width: 700px)')
+  const screenSize = () => narrowScreen.matches ? 'narrow' : 'wide'
+  let sharedLayout = availableLayout(savedLayouts?.active)
+  let separateLayouts = savedLayouts?.byScreen?.enabled===true
+  const screenLayouts = {
+    narrow: savedLayouts?.byScreen?.narrow == null ? null : availableLayout(savedLayouts.byScreen.narrow),
+    wide: savedLayouts?.byScreen?.wide == null ? null : availableLayout(savedLayouts.byScreen.wide),
+  }
+  const preferredLayout = () => separateLayouts ? (screenLayouts[screenSize()] ?? sharedLayout) : sharedLayout
+  let activeLayout = preferredLayout()
   let defaultWidgets = normalizeWidgets(read(layoutKey),'normal')
   let layout = layouts.get(activeLayout)?.widgets || defaultWidgets
   const themes = ['scene', 'glacier', 'forest', 'violet', 'midnight']
@@ -88,6 +100,7 @@ function initDashboardPersonalization({$, esc, update, toast}){
   let admin = false, source, dropTarget
   const controls = $('widget-controls')
   const layoutPicker = $('layout-select')
+  const separateLayoutsInput = $('layout-by-screen')
   const layoutNameInput = $('layout-name')
   const widgetGrid = $('dashboard-widgets')
   const articles = new Map([...$('dashboard-widgets').querySelectorAll('[data-widget]')].map(node => [node.dataset.widget,node]))
@@ -123,7 +136,11 @@ function initDashboardPersonalization({$, esc, update, toast}){
     }).join(''))
   }
   function saveProfiles(){
-    write(layoutsKey, {active: activeLayout, layouts: [...layouts.values()]})
+    write(layoutsKey, {
+      active: sharedLayout,
+      layouts: [...layouts.values()],
+      byScreen: {enabled: separateLayouts, ...screenLayouts},
+    })
   }
   function selectLayout(id){
     activeLayout = id
@@ -131,9 +148,18 @@ function initDashboardPersonalization({$, esc, update, toast}){
     layoutPicker.replaceChildren(new Option('Default',defaultLayout))
     for(const [key,profile] of layouts)layoutPicker.add(new Option(profile.name,key))
     layoutPicker.value = id
+    $('layout-select-label').textContent = separateLayouts
+      ? (narrowScreen.matches ? 'Layout for narrow screens' : 'Layout for wider screens')
+      : 'Layout'
     $('delete-layout').disabled = id===defaultLayout
     clearDrag()
     renderLayout()
+  }
+  function chooseLayout(id){
+    if(separateLayouts)screenLayouts[screenSize()] = id
+    else sharedLayout = id
+    selectLayout(id)
+    saveProfiles()
   }
   function saveLayout(){
     if(activeLayout===defaultLayout){
@@ -206,10 +232,20 @@ function initDashboardPersonalization({$, esc, update, toast}){
   }
   controls.ondragend = clearDrag
   $('layout').onclick = () => $('layout-panel').showModal()
-  layoutPicker.onchange = () => {
-    selectLayout(layoutPicker.value)
+  layoutPicker.onchange = () => chooseLayout(layoutPicker.value)
+  separateLayoutsInput.checked = separateLayouts
+  separateLayoutsInput.onchange = () => {
+    separateLayouts = separateLayoutsInput.checked
+    if(separateLayouts){
+      screenLayouts.narrow ??= sharedLayout
+      screenLayouts.wide ??= sharedLayout
+    }
+    selectLayout(preferredLayout())
     saveProfiles()
   }
+  narrowScreen.addEventListener('change', () => {
+    if(separateLayouts)selectLayout(preferredLayout())
+  })
   layoutNameInput.oninput = () => layoutNameInput.setCustomValidity('')
   $('create-layout-form').onsubmit = event => {
     event.preventDefault()
@@ -223,12 +259,15 @@ function initDashboardPersonalization({$, esc, update, toast}){
     const preset = layoutPreset($('layout-preset').value)
     layouts.set(id, {name, preset, widgets: defaults(preset)})
     event.currentTarget.reset()
-    selectLayout(id)
-    saveProfiles()
+    chooseLayout(id)
   }
   $('delete-layout').onclick = () => {
-    if(!layouts.delete(activeLayout))return
-    selectLayout(defaultLayout)
+    const id = activeLayout
+    if(!layouts.delete(id))return
+    if(sharedLayout===id)sharedLayout = defaultLayout
+    if(screenLayouts.narrow===id)screenLayouts.narrow = defaultLayout
+    if(screenLayouts.wide===id)screenLayouts.wide = defaultLayout
+    selectLayout(preferredLayout())
     saveProfiles()
     layoutPicker.focus()
   }
