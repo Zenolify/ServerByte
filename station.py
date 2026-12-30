@@ -134,6 +134,7 @@ class Station:
         self.last_healthy = {}
         self.scheduled = {n for n,s in self.specs.items() if s.get('restartAt')}
         self._history_cache = {}
+        self._uptime_cache = None
         self._inventory_busy = False
         self._next_inventory = 0
         self._network_at = 0
@@ -451,7 +452,27 @@ class Station:
         with self.lock:
             return sum(item.get('ok') is True for item in self.services.values())
 
-    def snapshot(self, view='all'):
+    def _dashboard_uptime(self):
+        names = tuple(self.specs)[:32]
+        if not names:
+            return {}
+        now = time.monotonic()
+        end = int(time.time())
+        cached = self._uptime_cache
+        if cached and names == cached[0] and 0 <= now - cached[1] < 300 and end >= cached[2]:
+            return cached[3]
+        start = end - DAY
+        histories = {name: dict(start=start, buckets=[None] * 24) for name in names}
+        placeholders = ','.join('?' for _ in names)
+        rows = self.db.execute(f"""SELECT name, (t - ?) / 3600 AS bucket, SUM(ok), COUNT(*)
+            FROM checks WHERE t >= ? AND t < ? AND name IN ({placeholders}) AND ok IN (0, 1)
+            GROUP BY name, bucket""", (start, start, end, *names))
+        for name, bucket, passed, total in rows:
+            histories[name]['buckets'][bucket] = [passed, total]
+        self._uptime_cache = (names, now, end, histories)
+        return histories
+
+    def snapshot(self, view='all', *, dashboard_uptime=False):
         with self.lock:
             services = {}
             for name, spec in self.specs.items():
@@ -475,6 +496,9 @@ class Station:
                                        if (t := drive.get('temperatureC')) is not None)
             if view == 'dashboard':
                 data['peers'] = self.peers
+                if dashboard_uptime:
+                    for name, history in self._dashboard_uptime().items():
+                        services[name]['uptimeHistory'] = history
             if view in ('all', 'monitor'):
                 data.update(drives=self.drives, docker=self.docker, containers=self.containers, peers=self.peers)
             if view in ('all', 'developer'):

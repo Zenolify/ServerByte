@@ -165,6 +165,35 @@ document.addEventListener('click',event=>{
   portal.renderSearch()
   toast(next.has(name)?'Pinned to Shortcuts':'Shortcut removed')
 })
+const uptimeHour = new Intl.DateTimeFormat(undefined, {
+  month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
+})
+const uptimeLabels = new Map()
+function serviceUptime(history){
+  if(!history)return ''
+  let hours=uptimeLabels.get(history.start)
+  if(!hours){
+    hours=Array.from({length:24}, (_,index) => uptimeHour.format((history.start + index * 3600) * 1000))
+    uptimeLabels.clear()
+    uptimeLabels.set(history.start,hours)
+  }
+  let passed=0, total=0
+  const buckets=history.buckets.map((bucket,index) => {
+    let status='gap', result='No checks'
+    if(bucket){
+      const [successes,checks]=bucket
+      passed+=successes
+      total+=checks
+      status=successes===checks?'pass':successes===0?'fail':'mixed'
+      result=successes+' of '+checks+' checks passed'
+    }
+    const label=esc(hours[index]+' · '+result)
+    return '<span class="uptime-bucket" data-status="'+status+'" role="img" aria-label="'+label+'" title="'+label+'"></span>'
+  }).join('')
+  const summary=total?passed+' of '+total+' checks passed':'No checks recorded'
+  return '<div class="service-uptime"><span>Last 24 hours · '+summary+'</span>'+
+    '<div class="uptime-buckets" role="group" aria-label="Hourly check results">'+buckets+'</div></div>'
+}
 function serviceCard(name, item, readOnly){
   const link=launchLink(item.launchUrl,readOnly)
   const activity = item.activity
@@ -185,7 +214,7 @@ function serviceCard(name, item, readOnly){
   const label = Object.hasOwn(serviceNames, item.kind)?serviceNames[item.kind]:'Service check'
   return '<div class="service-card"><div class="line"><h3>'+dashboardStyle.icon(name,item.kind)+esc(name)+'</h3>'+serviceStatus(item)+'</div><small>'+label+'</small>'+
     (chips.length?'<div class="service-activity">'+chips.map(chip => tag(chip)).join('')+'</div>':'')+
-    '<p>'+esc(serviceDetails(item))+'</p>'+(link?'<div class="service-links">'+link+pinButton(name)+'</div>':'')+'</div>'
+    '<p>'+esc(serviceDetails(item))+'</p>'+(readOnly?'':serviceUptime(item.uptimeHistory))+(link?'<div class="service-links">'+link+pinButton(name)+'</div>':'')+'</div>'
 }
 // A bounded browser-only trace uses existing dashboard refreshes. Gaps stay visible.
 const resourceTrail=[]

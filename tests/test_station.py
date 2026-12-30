@@ -62,6 +62,62 @@ class HomeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.s.history(2)
 
+    def test_dashboard_uptime_bounds_and_unknown_checks(self):
+        start = self.now - 86400
+        self.s.specs.update({f'Service {i}': {} for i in range(32)})
+        with self.s.db:
+            self.s.db.executemany('INSERT INTO checks VALUES (?, ?, ?, 9)', [
+                (start - 1, 'TV', 1),
+                (start, 'TV', 1),
+                (start + 3599, 'TV', 0),
+                (start + 3600, 'TV', 1),
+                (self.now - 1, 'TV', 0),
+                (self.now, 'TV', 1),
+                (self.now + 1, 'TV', 1),
+                (start, 'Removed', 1),
+                (start, 'Service 0', None),
+                (start, 'Service 31', 1),
+            ])
+        with patch('station.time.time', return_value=self.now):
+            services = self.s.snapshot('dashboard', dashboard_uptime=True)['services']
+        self.assertEqual(services['TV']['uptimeHistory'], {
+            'start': start, 'buckets': [[1, 2], [1, 1], *([None] * 21), [0, 1]],
+        })
+        self.assertEqual(services['Service 0']['uptimeHistory']['buckets'], [None] * 24)
+        self.assertIn('uptimeHistory', services['Service 30'])
+        self.assertNotIn('uptimeHistory', services['Service 31'])
+        self.assertNotIn('Removed', services)
+
+    def test_dashboard_uptime_cache_reuses_one_query_and_expires(self):
+        statements = []
+        self.s.db.set_trace_callback(statements.append)
+        self.addCleanup(self.s.db.set_trace_callback, None)
+        with patch('station.time.time', return_value=self.now) as wall, \
+                patch('station.time.monotonic', return_value=1000) as monotonic:
+            for view in ('all', 'pet', 'monitor', 'developer'):
+                self.assertNotIn('uptimeHistory', self.s.snapshot(view, dashboard_uptime=True)['services']['TV'])
+            self.assertNotIn('uptimeHistory', self.s.snapshot('dashboard')['services']['TV'])
+            self.assertEqual(sum('FROM checks' in statement for statement in statements), 0)
+
+            first = self.s.snapshot('dashboard', dashboard_uptime=True)
+            monotonic.return_value += 299
+            wall.return_value += 299
+            self.assertEqual(self.s.snapshot('dashboard', dashboard_uptime=True), first)
+            self.assertEqual(sum('FROM checks' in statement for statement in statements), 1)
+
+            monotonic.return_value += 1
+            wall.return_value += 1
+            refreshed = self.s.snapshot('dashboard', dashboard_uptime=True)
+            self.assertEqual(refreshed['services']['TV']['uptimeHistory']['start'], self.now + 300 - 86400)
+
+            wall.return_value -= 1
+            self.s.snapshot('dashboard', dashboard_uptime=True)
+            self.s.specs['New service'] = {}
+            changed = self.s.snapshot('dashboard', dashboard_uptime=True)
+
+        self.assertEqual(sum('FROM checks' in statement for statement in statements), 4)
+        self.assertIn('uptimeHistory', changed['services']['New service'])
+
     def test_recovery_bounded_and_verified(self):
         for _ in range(3):
             self.sample()

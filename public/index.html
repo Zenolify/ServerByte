@@ -186,6 +186,16 @@
 <dialog id="layout-panel" aria-labelledby="layout-title">
 <div class="line"><h2 id="layout-title">Edit dashboard</h2><form method="dialog"><button>Done</button></form></div>
 <p>Changes are saved in this browser.</p>
+<h3>Layouts</h3>
+<div class="dashboard-profile-picker">
+<label>Layout<select id="layout-select"><option value="default">Default</option></select></label>
+<button type="button" id="delete-layout" disabled>Delete layout</button>
+</div>
+<form id="create-layout-form" class="dashboard-profile-create">
+<label>Name<input id="layout-name" maxlength="40" required></label>
+<label>Preset<select id="layout-preset"><option value="normal">Normal</option><option value="compact">Compact</option></select></label>
+<button type="submit" id="create-layout">Create layout</button>
+</form>
 <label class="dashboard-theme-control">Theme<select id="dashboard-theme"><option value="scene">Use portal accent</option><option value="glacier">Glacier</option><option value="forest">Forest</option><option value="violet">Violet</option><option value="midnight">Midnight</option></select></label>
 <h3>Widgets</h3>
 <p>Drag a handle or use the move buttons to reorder.</p>

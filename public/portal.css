@@ -202,3 +202,24 @@ body[data-portal-theme] #dashboard .dashboard-title { margin-block: clamp(26px, 
   .portal-brand .brand>span:last-child { display: none; }
   .portal-topbar { padding-left: 51px; }
 }
+
+.service-uptime {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.uptime-buckets {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 2px;
+}
+.uptime-bucket {
+  min-height: 10px;
+  border-radius: 2px;
+  background: var(--line);
+}
+.uptime-bucket[data-status=pass] { background: #278758; }
+.uptime-bucket[data-status=fail] { background: #cd4d66; }
+.uptime-bucket[data-status=mixed] { background: #b98627; }

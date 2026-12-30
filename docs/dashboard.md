@@ -4,6 +4,10 @@ Open **Settings** as a local administrator. Give the server a name, choose a sma
 
 **Edit layout** moves, hides and resizes dashboard widgets. Drag a handle beside a widget name or use **Move up** and **Move down**. **Reset layout** restores the original widgets, order and sizes. You can choose a dashboard theme or match the companion scene.
 
+To keep a second arrangement, open **Edit layout**, enter a name and choose the normal or compact preset. Compact puts services first. Switch between saved layouts to restore widget order, widths and visibility. Reset affects only the selected layout. Deleting a named layout returns to Default. Your original layout is retained. Layouts belong to this browser profile and share the theme, service icons and personal note. Keep private details out of names and notes.
+
+On the local administrator dashboard, **24h check history** shows one bar per hour, oldest first. A mixed hour has both passing and failing checks. A gap means no recorded checks and counts toward neither result. The summary counts observations rather than minutes of availability. ServerByte reuses existing check history for up to 32 services and refreshes the summary at most every five minutes. It sends no extra probes.
+
 Add **Personal note** for a short reminder and enter its text under **Edit personal note**. The note, layout, theme and chosen service icons are stored in this browser. Anyone who uses the same browser profile can see the note. Under **Service icons**, choose an icon for a service or select **Automatic**. The icon appears on its dashboard card and pinned shortcut.
 
 Administrators can add **Multi-server overview** to see CPU, memory, disk and online checks for the local host and configured peers. Unreachable peers are marked **Unavailable**. The widget uses the same cached peer summaries as Monitor.

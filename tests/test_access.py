@@ -107,6 +107,20 @@ class AccessTests(unittest.TestCase):
                         self.assertEqual(body, b'')
         self.assertEqual(self.pet.snapshot()['pokes'], 0)
 
+    def test_uptime_history_is_only_requested_for_admin_dashboard(self):
+        self.start({'privateAccess': True})
+        station = self.pet.station
+        station.specs['Service'] = {}
+        with patch.object(station, '_dashboard_uptime', wraps=station._dashboard_uptime) as uptime:
+            for role, password in (('viewer', VIEW), ('admin', ADMIN)):
+                for view in ('dashboard', 'all', 'pet', 'monitor', 'developer'):
+                    with self.subTest(role=role, view=view):
+                        status, _, body = self.request('GET', '/api/state?view=' + view, auth=basic(role, password))
+                        self.assertEqual(status, 200)
+                        service = json.loads(body)['services']['Service']
+                        self.assertEqual('uptimeHistory' in service, role == 'admin' and view == 'dashboard')
+            uptime.assert_called_once_with()
+
     def test_viewer_limits_cover_query_views_diagnostics_and_all_mutations(self):
         self.start({'privateAccess': True})
         auth = basic('viewer', VIEW)
