@@ -1,5 +1,6 @@
 [Setup]
 AppId=Zenolify.ServerByte
+AppMutex=Global\ServerByte-Installed-v1
 AppName=ServerByte
 AppVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}.0
@@ -37,8 +38,12 @@ Name: "{group}\ServerByte Setup"; Filename: "{app}\ServerByte.exe"; Parameters: 
 
 Name: "{group}\ServerByte Boot Monitor"; Filename: "{app}\ServerByte.exe"; Parameters: "--service-dashboard"; Tasks: bootservice
 
+[Run]
+Filename: "{app}\ServerByte.exe"; Parameters: "--after-upgrade"; WorkingDir: "{app}"; Description: "Open ServerByte"; Flags: postinstall nowait skipifsilent runasoriginaluser unchecked
+
 [Code]
 const
+  UninstallKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Zenolify.ServerByte_is1';
   ServiceName = 'ServerByte';
   ServiceKey = 'SYSTEM\CurrentControlSet\Services\ServerByte';
   ServiceStopped = 1;
@@ -54,6 +59,9 @@ type
     CheckPoint: Cardinal;
     WaitHint: Cardinal;
   end;
+
+var
+  TasksPageVisited: Boolean;
 
 function OpenSCManager(Machine, Database: Longint; Access: Cardinal): THandle;
   external 'OpenSCManagerW@advapi32.dll stdcall';
@@ -143,6 +151,45 @@ var
 begin
   Flags := GetFileAttributes(Path);
   Result := (Flags = $FFFFFFFF) or (((Flags and $10) <> 0) and ((Flags and $400) = 0));
+end;
+
+function HasExplicitTaskChoices: Boolean;
+var
+  Index: Integer;
+  Argument: string;
+begin
+  Result := True;
+  for Index := 1 to ParamCount do begin
+    Argument := Uppercase(ParamStr(Index));
+    if (Pos('/TASKS=', Argument) = 1) or
+       (Pos('/MERGETASKS=', Argument) = 1) or
+       (Pos('/LOADINF=', Argument) = 1) then
+      Exit;
+  end;
+  Result := False;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+var
+  SelectedTasks: string;
+begin
+  if (CurPageID = wpSelectTasks) and not TasksPageVisited then begin
+    TasksPageVisited := True;
+    if not WizardSilent and not HasExplicitTaskChoices and
+       not RegKeyExists(HKLM, UninstallKey) and
+       not FileExists(ExpandConstant('{app}\ServerByte.exe')) then begin
+      SelectedTasks := WizardSelectedTasks(False);
+      if SelectedTasks <> '' then
+        SelectedTasks := SelectedTasks + ',';
+      WizardSelectTasks(SelectedTasks + 'desktopapp');
+    end;
+  end;
+
+  if (CurPageID = wpFinished) and not WizardForm.YesRadio.Visible then
+    WizardForm.FinishedLabel.Caption :=
+      'ServerByte is installed in ' + ExpandConstant('{app}') + '.' + #13#10 + #13#10 +
+      'You can open ServerByte now, or find it later in the Windows Start menu. ' +
+      'To reopen the setup wizard, choose ServerByte Setup in Start.';
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

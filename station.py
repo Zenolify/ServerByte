@@ -66,6 +66,7 @@ class Station:
         self.drive_sampler = drives.Drives(cfg.get('driveHealth', False))
         self.drives = {}
         self.lock = threading.RLock()
+        self.children = []
         self.outbox = queue.Queue(maxsize=50)
         self.notifications = notifications.Dispatcher(cfg, self.specs)
         database = checked_directory(pet.data_dir) / 'monitor.sqlite3'
@@ -74,6 +75,13 @@ class Station:
             if os.path.lexists(path):
                 regular_stat(path)
         self.db = open_monitor(database)
+        try:
+            self._initialize(pet, cfg)
+        except BaseException:
+            self.db.close()
+            raise
+
+    def _initialize(self, pet, cfg):
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS samples(t INTEGER, cpu REAL, ram REAL, disk REAL, rx REAL, tx REAL, free INTEGER);
             CREATE TABLE IF NOT EXISTS checks(t INTEGER, name TEXT, ok INTEGER, ms INTEGER);
@@ -85,13 +93,9 @@ class Station:
             CREATE INDEX IF NOT EXISTS tc ON checks(t);
             CREATE INDEX IF NOT EXISTS te ON events(t);
         """)
-        try:
-            from admin_tools import apply_pending_restore
-            apply_pending_restore(self.db, pet.data_dir)
-            self.push = web_push.Channel(self.db, self.lock)
-        except Exception:
-            self.db.close()
-            raise
+        from admin_tools import apply_pending_restore
+        apply_pending_restore(self.db, pet.data_dir)
+        self.push = web_push.Channel(self.db, self.lock)
         self.settings = {**DEFAULTS, **self.read('settings', {})}
         self.insights = insights.SystemStats(cfg, pet.data_dir)
         self.progress = dict(xp=0, streak=0, rescues=0, last=0, uptimeMilestone=0)
@@ -130,6 +134,7 @@ class Station:
         self.last_healthy = {}
         self.scheduled = {n for n,s in self.specs.items() if s.get('restartAt')}
         self._history_cache = {}
+        self._uptime_cache = None
         self._inventory_busy = False
         self._next_inventory = 0
         self._network_at = 0
@@ -447,7 +452,27 @@ class Station:
         with self.lock:
             return sum(item.get('ok') is True for item in self.services.values())
 
-    def snapshot(self, view='all'):
+    def _dashboard_uptime(self):
+        names = tuple(self.specs)[:32]
+        if not names:
+            return {}
+        now = time.monotonic()
+        end = int(time.time())
+        cached = self._uptime_cache
+        if cached and names == cached[0] and 0 <= now - cached[1] < 300 and end >= cached[2]:
+            return cached[3]
+        start = end - DAY
+        histories = {name: dict(start=start, buckets=[None] * 24) for name in names}
+        placeholders = ','.join('?' for _ in names)
+        rows = self.db.execute(f"""SELECT name, (t - ?) / 3600 AS bucket, SUM(ok), COUNT(*)
+            FROM checks WHERE t >= ? AND t < ? AND name IN ({placeholders}) AND ok IN (0, 1)
+            GROUP BY name, bucket""", (start, start, end, *names))
+        for name, bucket, passed, total in rows:
+            histories[name]['buckets'][bucket] = [passed, total]
+        self._uptime_cache = (names, now, end, histories)
+        return histories
+
+    def snapshot(self, view='all', *, dashboard_uptime=False):
         with self.lock:
             services = {}
             for name, spec in self.specs.items():
@@ -471,6 +496,14 @@ class Station:
                                        if (t := drive.get('temperatureC')) is not None)
             if view == 'dashboard':
                 data['peers'] = self.peers
+                if dashboard_uptime:
+                    try:
+                        histories = self._dashboard_uptime()
+                    except sqlite3.Error:
+                        # Keep current readings available if optional history is unreadable.
+                        histories = {}
+                    for name, history in histories.items():
+                        services[name]['uptimeHistory'] = history
             if view in ('all', 'monitor'):
                 data.update(drives=self.drives, docker=self.docker, containers=self.containers, peers=self.peers)
             if view in ('all', 'developer'):
@@ -535,15 +568,44 @@ class Station:
             return dict(points=[[t - now, *values] for t, *values in self._live
                                 if 0 <= now - t <= 60])
 
+    def _spawn(self, target, args=()):
+        # Retain only live children so shutdown can drain writers before backup.
+        with self.lock:
+            if self.pet.stop.is_set():
+                return
+            worker = threading.Thread(target=target, args=args, daemon=True)
+            worker.start()
+            self.children = [child for child in self.children if child.is_alive()]
+            self.children.append(worker)
+
+    def drain(self, workers, timeout=30):
+        self.pet.stop.set()
+        if self.push.enabled:
+            self.push.pending.set()
+        with self.notifications.wake:
+            self.notifications.wake.notify_all()
+        try:
+            self.outbox.put_nowait(None)
+        except queue.Full:
+            pass
+        deadline = time.monotonic() + timeout
+        def wait(group):
+            for worker in group:
+                worker.join(max(0, deadline - time.monotonic()))
+                if worker.is_alive():
+                    raise TimeoutError('A monitor worker is still active')
+        wait(workers)
+        wait(self.children)
+        self.db.close()
+
     def background(self):
-        self.push.start(self.pet.stop)
+        if self.push.enabled:
+            self._spawn(self.push.run, (self.pet.stop,))
         if 'watchdog' in self.notifications.channels:
-            threading.Thread(target=self.notifications.watchdog,
-                             args=(self.pet.stop, self._watchdog_fresh, self._delivery_failed),
-                             daemon=True).start()
+            self._spawn(self.notifications.watchdog,
+                        (self.pet.stop, self._watchdog_fresh, self._delivery_failed))
         if self.notifications.channels.keys() & {'ntfy', 'email'}:
-            threading.Thread(target=self.notifications.run, args=(self.pet.stop, self._delivery_failed),
-                             daemon=True).start()
+            self._spawn(self.notifications.run, (self.pet.stop, self._delivery_failed))
         while not self.pet.stop.is_set():
             try:
                 today = str(date.today())
@@ -554,7 +616,10 @@ class Station:
                         self.save('daily')
                         self.event('Daily report', today, result, self.cfg.get('sendDaily') is True)
                 try:
-                    io.notify(self.outbox.get(timeout=60 if self.daily else 3))
+                    message = self.outbox.get(timeout=60 if self.daily else 3)
+                    if message is None:
+                        return
+                    io.notify(message)
                 except queue.Empty:
                     continue
                 except Exception:
@@ -585,7 +650,7 @@ class Station:
                 return
             self._peer_busy = True
         try:
-            threading.Thread(target=self.refresh_peers, daemon=True).start()
+            self._spawn(self.refresh_peers)
         except RuntimeError:
             with self.lock:
                 self._peer_busy = False
@@ -619,7 +684,7 @@ class Station:
             self._inventory_busy = True
             self.docker = 'Checking'
         try:
-            threading.Thread(target=self.inventory, daemon=True).start()
+            self._spawn(self.inventory)
         except RuntimeError:
             with self.lock:
                 self._inventory_busy = False
@@ -654,7 +719,7 @@ class Station:
                 return
             self._recovery_busy = True
         try:
-            threading.Thread(target=self._recovery_pass, args=(pending,), daemon=True).start()
+            self._spawn(self._recovery_pass, args=(pending,))
         except RuntimeError:
             with self.lock:
                 self._recovery_busy = False

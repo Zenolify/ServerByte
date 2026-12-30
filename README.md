@@ -43,7 +43,7 @@ Use `Start-ServerByte.cmd` each time you want to start monitoring. The terminal 
 
 See [guided private sign-in, authenticator codes and security history](docs/security5.md) and [Windows packaging and tray health](docs/windows5.md).
 
-[Windows installer and optional boot service](docs/windows5.md) · [Mobile setup](docs/mobile-performance.md) · [Companion guide](docs/companion.md) · [0.3.0 test checklist](docs/test-0.3.0.md)
+[Windows upgrade guide](docs/update-centre.md) · [Windows installer and optional boot service](docs/windows5.md) · [Mobile setup](docs/mobile-performance.md) · [Companion guide](docs/companion.md) · [0.3.0 test checklist](docs/test-0.3.0.md)
 
 ## What to look for
 

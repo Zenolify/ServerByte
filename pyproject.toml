@@ -1,6 +1,6 @@
 [project]
 name = "serverbyte"
-version = "0.3.0"
+version = "0.3.2"
 requires-python = ">=3.10"
 dependencies = []
 
@@ -8,6 +8,7 @@ dependencies = []
 cloudflare = ["PyJWT[crypto]>=2.12,<3"]
 push = ["cryptography>=46.0.5"]
 mcp = ["mcp==1.30.0"]
+mobile = ["qrcode==8.2"]
 
 [tool.uv]
 package = false
