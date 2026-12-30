@@ -473,7 +473,11 @@ class Handler(SimpleHTTPRequestHandler):
                     self.pet.station.request_peers()
                 if view in ('monitor', 'all'):
                     self.pet.station.request_inventory()
-                state = {**self.pet.snapshot(), **self.pet.station.snapshot(view)}
+                state = self.pet.snapshot()
+                if view == 'dashboard':
+                    state.update(self.pet.station.snapshot(view, dashboard_uptime=True))
+                else:
+                    state.update(self.pet.station.snapshot(view))
                 if view in ('monitor', 'developer'):
                     state['localHardware'] = self.pet.station.insights.snapshot()
             if not self.viewer and view in ('dashboard', 'all'):

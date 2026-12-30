@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parent
 LIMIT = 1024 * 1024
 TASK = 'ServerByte-setup.xml'
 RECEIPT = '.serverbyte-setup.sha256'
+DASHBOARD_URL = 'http://127.0.0.1:8000'
 
 
 def _unique(pairs):
@@ -198,16 +199,17 @@ class Plan:
     def uninstall(self):
         return remove_setup(self.root)
 
-    def launch_desktop(self):
+    def launch_desktop(self, *, open_dashboard=False):
         self._ready()
+        options = ['--open-dashboard'] if open_dashboard else []
         if self.executable:
-            return subprocess.Popen([str(self.executable)], cwd=self.executable.parent)
+            return subprocess.Popen([str(self.executable), *options], cwd=self.executable.parent)
         executable = Path(sys.executable).with_name('pythonw.exe')
         script = self.root / 'desktop.py'
         regular_stat(script)
         if not executable.is_file():
             raise FileNotFoundError('Missing pythonw.exe')
-        return subprocess.Popen([str(executable), str(script), '--require-config'], cwd=self.root)
+        return subprocess.Popen([str(executable), str(script), '--require-config', *options], cwd=self.root)
 
     def launch(self):
         self._ready()
@@ -216,7 +218,7 @@ class Plan:
 
 
 class Wizard:
-    """Two-step Windows UI. Hardware checks run only on request."""
+    """Windows setup and first-run checklist. Hardware checks run only on request."""
 
     def __init__(self, window, root=ROOT, *, executable=None):
         import tkinter as tk
@@ -230,6 +232,7 @@ class Wizard:
         self.body.pack(fill='both', expand=True)
         self.body.columnconfigure(0, weight=1)
         self.start = tk.BooleanVar(window, False)
+        self.open_dashboard = tk.BooleanVar(window, False)
         self.choices = {}
         self.results = None
         self.scanning = False
@@ -379,9 +382,34 @@ class Wizard:
             self.dialog.showerror('Cannot save', 'Check file permissions and available space. If the configuration '
                                   'changed, reopen setup. No dashboard was launched.')
             return
-        launcher = 'the ServerByte Start menu shortcut' if self.executable else 'Start-ServerByte.cmd'
-        self.page('Settings saved', f'Start the dashboard here or use {launcher} later. '
-                  'Stop any previous copy first. Existing integrations will use the current environment.')
+        self.show_completion()
+
+    def show_completion(self):
+        self.page('Setup complete', 'Your settings are saved. Work through this checklist to start monitoring.')
+        self.open_dashboard.set(False)
+        self.ttk.Checkbutton(self.body, text='Open dashboard in browser when the desktop app starts',
+                             variable=self.open_dashboard).grid(sticky='w', pady=(0, 8))
+        self.note('1. Stop any previous copy of ServerByte, then choose Open desktop app below.')
+        if self.executable:
+            self.note('2. Next time, open Start and search for ServerByte, or double-click this installed app:')
+            launcher = self.executable
+        else:
+            self.note('2. Next time, open your extracted ServerByte folder in File Explorer and double-click '
+                      'Start-ServerByte.cmd:')
+            launcher = self.plan.root / 'Start-ServerByte.cmd'
+        self.note(str(launcher))
+        self.note('3. After launch, choose Open monitor or paste the local dashboard address into a browser on this PC.')
+        address_row = self.ttk.Frame(self.body)
+        address_row.grid(sticky='w', pady=(0, 9))
+        address = self.ttk.Entry(address_row, width=26)
+        address.insert(0, DASHBOARD_URL)
+        address.configure(state='readonly')
+        address.pack(side='left')
+        copy_button = self.ttk.Button(address_row, text='Copy address')
+        copy_button.configure(command=lambda: self.copy_address(copy_button))
+        copy_button.pack(side='left', padx=(8, 0))
+        self.note('4. When minimised to the tray, click the ServerByte snowman beside the clock to restore it. '
+                  'Check the hidden icons arrow. If the tray is unavailable, minimise to the taskbar.')
         if self.start.get():
             try:
                 self.plan.startup(desktop=True)
@@ -391,19 +419,23 @@ class Wizard:
             else:
                 self.note('To enable sign-in startup, review ServerByte-setup.xml and use Task Scheduler → Import Task. '
                           'See docs/windows-startup.md before importing.')
-        self.note('Choose Open desktop app to run without a terminal. Close or minimise to keep monitoring.')
-        address = self.ttk.Entry(self.body, width=36)
-        address.insert(0, 'http://127.0.0.1:8000')
-        address.configure(state='readonly')
-        address.grid(sticky='w')
         buttons = [('Open desktop app', self.launch_desktop)]
         if not self.executable:
             buttons.append(('Console', self.launch))
         self.actions(buttons + [('Finish', self.window.destroy)])
 
+    def copy_address(self, button):
+        try:
+            self.window.clipboard_clear()
+            self.window.clipboard_append(DASHBOARD_URL)
+        except self.tk.TclError:
+            self.dialog.showerror('Could not copy address', 'Select the dashboard address and copy it manually.')
+            return
+        button.configure(text='Address copied')
+
     def launch_desktop(self):
         try:
-            self.plan.launch_desktop()
+            self.plan.launch_desktop(open_dashboard=self.open_dashboard.get())
         except (ValueError, OSError):
             hint = 'Check the ServerByte installation and your saved settings.' if self.executable else (
                 'Check pythonw.exe, desktop.py and your saved settings.')

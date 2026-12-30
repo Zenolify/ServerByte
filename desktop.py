@@ -57,9 +57,13 @@ def monitor(events, warmup=0, boot_host=None, updater=None):
 
 
 class Dashboard:
-    def __init__(self, root, *, start_hidden=False, warmup=0, boot_host=None, updater=None, mini=False):
+    open_dashboard = False
+
+    def __init__(self, root, *, start_hidden=False, warmup=0, boot_host=None, updater=None, mini=False,
+                 open_dashboard=False):
         self.root = root
         self.start_hidden = start_hidden
+        self.open_dashboard = open_dashboard
         root.title('ServerByte  •  Dashboard')
         root.configure(bg=BG, padx=24, pady=20)
         root.resizable(False, False)
@@ -147,12 +151,13 @@ class Dashboard:
         self.tick()
         self.update_values()
 
-    def open(self, page):
+    def open(self, page=None):
         if self.http and not self.stopping:
+            address = URL + '#' + page if page else URL
             try:
-                os.startfile(URL + '#' + page)
+                os.startfile(address)
             except OSError:
-                messagebox.showerror('Open in your browser', URL + '#' + page)
+                messagebox.showerror('Open in your browser', address)
 
     def fallback(self):
         self.hide_button.configure(state='disabled')
@@ -558,23 +563,29 @@ class Dashboard:
                 link.configure(state='normal')
             if getattr(self, 'updater', None) is not None:
                 self.refresh_updates()
+        if self.open_dashboard and self.http and not self.stopping:
+            if self.updater is None or not self.updater.checking_startup:
+                self.open_dashboard = False
+                self.open()
         self.root.after(250, self.tick)
 
 
-def main(*, start_hidden=None, warmup=0, boot_host=None, updater=None, mini=False):
+def main(*, start_hidden=None, warmup=0, boot_host=None, updater=None, mini=False, open_dashboard=False):
     if start_hidden is None:
         parser = argparse.ArgumentParser()
         parser.add_argument('--tray', action='store_true')
         parser.add_argument('--mini', action='store_true')
+        parser.add_argument('--open-dashboard', action='store_true')
         parser.add_argument('--require-config', action='store_true', help='Always enforced in desktop mode')
         parser.add_argument('--docker-warmup', type=int, default=0)
         options = parser.parse_args()
         start_hidden, warmup, mini = options.tray, options.docker_warmup, options.mini
+        open_dashboard = options.open_dashboard
     root = tk.Tk()
     if start_hidden:
         root.withdraw()
     dashboard = Dashboard(root, start_hidden=start_hidden, warmup=warmup,
-                          boot_host=boot_host, updater=updater, mini=mini)
+                          boot_host=boot_host, updater=updater, mini=mini, open_dashboard=open_dashboard)
     try:
         root.mainloop()
     finally:

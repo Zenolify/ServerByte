@@ -20,6 +20,8 @@ const defaultDashboardIcons = {
 
 function initDashboardPersonalization({$, esc, update, toast}){
   const layoutKey = 'serverbyte.dashboard.layout'
+  const layoutsKey = 'serverbyte.dashboard.layouts'
+  const defaultLayout = 'default'
   const appearanceKey = 'serverbyte.dashboard.appearance'
   const widgets = {
     overview: {title: 'Host overview'},
@@ -28,9 +30,13 @@ function initDashboardPersonalization({$, esc, update, toast}){
     peers: {title: 'Multi-server overview', admin: true, optional: true},
     note: {title: 'Personal note', optional: true},
   }
-  const defaults = () => Object.entries(widgets).map(([id, widget]) => ({
-    id, visible: !widget.optional, wide: id !== 'note',
-  }))
+  function defaults(preset = 'normal'){
+    const ids = Object.keys(widgets)
+    if(preset==='compact')ids.unshift(...ids.splice(ids.indexOf('services'),1))
+    return ids.map(id => ({
+      id, visible: !widgets[id].optional, wide: preset==='normal' && id!=='note',
+    }))
+  }
   function read(key){
     try{return JSON.parse(localStorage.getItem(key))}
     catch{return null}
@@ -39,17 +45,51 @@ function initDashboardPersonalization({$, esc, update, toast}){
     try{localStorage.setItem(key, JSON.stringify(value))}
     catch{toast('This browser could not save your dashboard changes.')}
   }
-  function loadLayout(){
-    const saved = read(layoutKey)
-    if(!Array.isArray(saved))return defaults()
+  function normalizeWidgets(saved, preset){
+    const initial = defaults(preset)
+    if(!Array.isArray(saved))return initial
+    const available = new Map(initial.map(widget => [widget.id,widget]))
     const layout = new Map()
     for(const item of saved){
-      if(!Object.hasOwn(widgets, item?.id) || layout.has(item.id))continue
-      layout.set(item.id, {id: item.id, visible: item.visible !== false, wide: item.wide !== false})
+      const widget = available.get(item?.id)
+      if(!widget || layout.has(widget.id))continue
+      layout.set(widget.id, {
+        id: widget.id,
+        visible: typeof item.visible==='boolean' ? item.visible : widget.visible,
+        wide: typeof item.wide==='boolean' ? item.wide : widget.wide,
+      })
     }
-    for(const item of defaults())if(!layout.has(item.id))layout.set(item.id, item)
+    for(const item of initial)if(!layout.has(item.id))layout.set(item.id, item)
     return [...layout.values()]
   }
+  const layoutId = name => name.toLowerCase()
+  const layoutName = name => typeof name==='string' ? name.trim().slice(0,40).trim() : ''
+  const layoutPreset = preset => preset==='compact' ? 'compact' : 'normal'
+  const savedLayouts = read(layoutsKey)
+  const layouts = new Map()
+  for(const entry of Array.isArray(savedLayouts?.layouts) ? savedLayouts.layouts : []){
+    const name = layoutName(entry?.name)
+    const id = layoutId(name)
+    if(!id || id===defaultLayout || layouts.has(id))continue
+    const preset = layoutPreset(entry.preset)
+    layouts.set(id, {name, preset, widgets: normalizeWidgets(entry.widgets,preset)})
+  }
+  function availableLayout(value){
+    const id = layoutId(layoutName(value))
+    return layouts.has(id) ? id : defaultLayout
+  }
+  const narrowScreen = window.matchMedia('(max-width: 700px)')
+  const screenSize = () => narrowScreen.matches ? 'narrow' : 'wide'
+  let sharedLayout = availableLayout(savedLayouts?.active)
+  let separateLayouts = savedLayouts?.byScreen?.enabled===true
+  const screenLayouts = {
+    narrow: savedLayouts?.byScreen?.narrow == null ? null : availableLayout(savedLayouts.byScreen.narrow),
+    wide: savedLayouts?.byScreen?.wide == null ? null : availableLayout(savedLayouts.byScreen.wide),
+  }
+  const preferredLayout = () => separateLayouts ? (screenLayouts[screenSize()] ?? sharedLayout) : sharedLayout
+  let activeLayout = preferredLayout()
+  let defaultWidgets = normalizeWidgets(read(layoutKey),'normal')
+  let layout = layouts.get(activeLayout)?.widgets || defaultWidgets
   const themes = ['scene', 'glacier', 'forest', 'violet', 'midnight']
   const savedAppearance = read(appearanceKey)
   const appearance = {
@@ -57,9 +97,12 @@ function initDashboardPersonalization({$, esc, update, toast}){
     note: typeof savedAppearance?.note==='string' ? savedAppearance.note.slice(0,500) : '',
     icons: new Map(Object.entries(savedAppearance?.icons || {}).filter(([,icon]) => Object.hasOwn(dashboardIcons, icon))),
   }
-  let layout = loadLayout()
   let admin = false, source, dropTarget
   const controls = $('widget-controls')
+  const layoutPicker = $('layout-select')
+  const separateLayoutsInput = $('layout-by-screen')
+  const layoutNameInput = $('layout-name')
+  const widgetGrid = $('dashboard-widgets')
   const articles = new Map([...$('dashboard-widgets').querySelectorAll('[data-widget]')].map(node => [node.dataset.widget,node]))
 
   function renderAppearance(){
@@ -72,14 +115,15 @@ function initDashboardPersonalization({$, esc, update, toast}){
     write(appearanceKey, {...appearance, icons: Object.fromEntries(appearance.icons)})
   }
   function renderLayout(){
+    widgetGrid.dataset.preset = layouts.get(activeLayout)?.preset || 'normal'
     const active = layout.filter(({id}) => admin || !widgets[id].admin)
     for(const {id,visible,wide} of layout){
       const article = articles.get(id)
       article.hidden = !visible || (!admin && widgets[id].admin)
       article.dataset.wide = String(wide)
-      $('dashboard-widgets').append(article)
+      widgetGrid.append(article)
     }
-    $('dashboard-widgets').classList.toggle('all-hidden', active.every(widget => !widget.visible))
+    widgetGrid.classList.toggle('all-hidden', active.every(widget => !widget.visible))
     update('widget-controls',active.map(({id, visible, wide}, index) => {
       const {title, optional} = widgets[id]
       const button = (action, label, disabled = false) => '<button type="button" data-action="'+action+'" aria-label="'+label+' '+title+'"'+(disabled?' disabled':'')+'>'+label+'</button>'
@@ -91,8 +135,40 @@ function initDashboardPersonalization({$, esc, update, toast}){
         button('up','Move up',index===0)+button('down','Move down',index===active.length-1)+'</div></div>'
     }).join(''))
   }
+  function saveProfiles(){
+    write(layoutsKey, {
+      active: sharedLayout,
+      layouts: [...layouts.values()],
+      byScreen: {enabled: separateLayouts, ...screenLayouts},
+    })
+  }
+  function selectLayout(id){
+    activeLayout = id
+    layout = layouts.get(id)?.widgets || defaultWidgets
+    layoutPicker.replaceChildren(new Option('Default',defaultLayout))
+    for(const [key,profile] of layouts)layoutPicker.add(new Option(profile.name,key))
+    layoutPicker.value = id
+    $('layout-select-label').textContent = separateLayouts
+      ? (narrowScreen.matches ? 'Layout for narrow screens' : 'Layout for wider screens')
+      : 'Layout'
+    $('delete-layout').disabled = id===defaultLayout
+    clearDrag()
+    renderLayout()
+  }
+  function chooseLayout(id){
+    if(separateLayouts)screenLayouts[screenSize()] = id
+    else sharedLayout = id
+    selectLayout(id)
+    saveProfiles()
+  }
   function saveLayout(){
-    write(layoutKey,layout)
+    if(activeLayout===defaultLayout){
+      defaultWidgets = layout
+      write(layoutKey,defaultWidgets)
+    }else{
+      layouts.get(activeLayout).widgets = layout
+      saveProfiles()
+    }
     renderLayout()
   }
   function reorder(item, target, after){
@@ -156,8 +232,47 @@ function initDashboardPersonalization({$, esc, update, toast}){
   }
   controls.ondragend = clearDrag
   $('layout').onclick = () => $('layout-panel').showModal()
+  layoutPicker.onchange = () => chooseLayout(layoutPicker.value)
+  separateLayoutsInput.checked = separateLayouts
+  separateLayoutsInput.onchange = () => {
+    separateLayouts = separateLayoutsInput.checked
+    if(separateLayouts){
+      screenLayouts.narrow ??= sharedLayout
+      screenLayouts.wide ??= sharedLayout
+    }
+    selectLayout(preferredLayout())
+    saveProfiles()
+  }
+  narrowScreen.addEventListener('change', () => {
+    if(separateLayouts)selectLayout(preferredLayout())
+  })
+  layoutNameInput.oninput = () => layoutNameInput.setCustomValidity('')
+  $('create-layout-form').onsubmit = event => {
+    event.preventDefault()
+    const name = layoutName(layoutNameInput.value)
+    const id = layoutId(name)
+    if(!id || id===defaultLayout || layouts.has(id)){
+      layoutNameInput.setCustomValidity(!id ? 'Enter a layout name.' : 'That layout name is already in use.')
+      layoutNameInput.reportValidity()
+      return
+    }
+    const preset = layoutPreset($('layout-preset').value)
+    layouts.set(id, {name, preset, widgets: defaults(preset)})
+    event.currentTarget.reset()
+    chooseLayout(id)
+  }
+  $('delete-layout').onclick = () => {
+    const id = activeLayout
+    if(!layouts.delete(id))return
+    if(sharedLayout===id)sharedLayout = defaultLayout
+    if(screenLayouts.narrow===id)screenLayouts.narrow = defaultLayout
+    if(screenLayouts.wide===id)screenLayouts.wide = defaultLayout
+    selectLayout(preferredLayout())
+    saveProfiles()
+    layoutPicker.focus()
+  }
   $('reset-layout').onclick = () => {
-    layout = defaults()
+    layout = defaults(layouts.get(activeLayout)?.preset)
     saveLayout()
   }
   $('dashboard-theme').onchange = event => {
@@ -195,7 +310,7 @@ function initDashboardPersonalization({$, esc, update, toast}){
   }
 
   renderAppearance()
-  renderLayout()
+  selectLayout(activeLayout)
   return {
     setAccess(isAdmin){
       if(admin===isAdmin)return

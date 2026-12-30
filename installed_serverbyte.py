@@ -56,6 +56,7 @@ def main():
     mode.add_argument('--after-upgrade', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--tray', action='store_true')
     parser.add_argument('--mini', action='store_true')
+    parser.add_argument('--open-dashboard', action='store_true')
     parser.add_argument('--docker-warmup', type=int, default=0)
     options = parser.parse_args()
     if options.windows_service:
@@ -112,7 +113,8 @@ def run_monitor(options, root, config, data):
         if not updater.begin():
             return 1
         action = desktop.main(start_hidden=options.tray, warmup=options.docker_warmup,
-                              mini=options.mini, boot_host=boot_host, updater=updater)
+                              mini=options.mini, boot_host=boot_host, updater=updater,
+                              open_dashboard=options.open_dashboard)
     except (SystemExit, Exception):
         if not updater.checking_startup:
             raise
