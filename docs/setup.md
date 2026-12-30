@@ -1,5 +1,13 @@
 # Windows setup and removal
 
+## Find the app after setup
+
+- **Portable ZIP** — choose **Open desktop app** after saving. If you closed the wizard, double-click `Start-ServerByte.cmd` beside your saved `home.json`. If the folder is missing, [find the launcher and create a desktop shortcut](../README.md#already-ran-setup-open-serverbyte).
+- **Windows installer** — open **Start → ServerByte → ServerByte**. The separate **ServerByte Setup** shortcut edits settings.
+- **Already running** — click the snowman beside the clock or open [the dashboard](http://127.0.0.1:8000) on the server. Avoid starting a second copy.
+
+## Set up the portable ZIP
+
 The wizard is a portable Python program. Run it as the Windows account that will own the monitor. Use a durable local folder writable only by trusted accounts. Avoid mapped drives, junctions, synced public folders and temporary ZIP previews.
 
 ## Before saving
