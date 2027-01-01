@@ -61,6 +61,9 @@ def resource_signals(now, resources):
 
     thermal = resources.get('thermal') or {}
     stamp = thermal.get('observedAt')
+    if fresh(stamp, now) and number(thermal.get('temperatureC'), 90, 130):
+        yield Signal('resource/temperature', 'warning', 'CPU temperature remains at or above 90 °C',
+                     'Check the CPU model’s thermal limit, airflow and current workload.', stamp, 30)
     if fresh(stamp, now) and thermal.get('throttleEvidence') in ('sensor-active', 'counter-increased'):
         yield Signal('resource/thermal', 'warning', 'CPU thermal throttling observed',
                      'Check CPU temperature, cooling and recent workload.', stamp, 30)

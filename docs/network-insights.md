@@ -19,6 +19,7 @@ Outbound checks are off by default. Add the options below to your private `home.
 ```
 
 - The TCP check connects to one configured literal IP address and port, records connection time, and closes immediately. Its availability and latency describe that endpoint from this machine.
+- On Windows, add `"icmpEnabled": true` alongside the enabled IPv4 TCP check to send one ICMP echo per interval to the same address. Echo loss counts timed-out requests among successes and timeouts over the last 24 hours. Unsupported platforms, local errors and ambiguous replies are unknown. Filtering or rate limits can drop echoes on healthy networks. TCP and DNS statistics remain separate.
 - The DNS check resolves one configured name with the system resolver. Its timing can include local caching. A resolver call that remains busy after its deadline is skipped on later cycles until it finishes.
 - The interval supports 60 through 3,600 seconds. Each probe has a two-second reporting deadline. Checks generate outbound traffic only for the configured targets. The system resolver uses its existing configuration.
 - Failed-probe percentage counts completed attempts and deadline failures. TCP failures can include port refusal or unavailable routing. Link-level packet loss requires a separate measurement. Consecutive failed observations bracket an observed outage, and a success may bound its end. Time between observations and gaps in monitoring remain unknown.

@@ -32,10 +32,10 @@ def validate_network_insights(options):
     """Validate saved options without resolving names or opening sockets."""
     keys = {'probesEnabled', 'intervalSeconds', 'connectAddress', 'connectPort',
             'dnsName', 'measurementsEnabled', 'speedTestEnabled', 'speedTestUrl',
-            'speedTestIntervalSeconds'}
+            'speedTestIntervalSeconds', 'icmpEnabled'}
     if not isinstance(options, dict) or options.keys() - keys:
         raise ValueError('networkInsights must contain supported options')
-    for key in ('probesEnabled', 'measurementsEnabled', 'speedTestEnabled'):
+    for key in ('probesEnabled', 'measurementsEnabled', 'speedTestEnabled', 'icmpEnabled'):
         if key in options and type(options[key]) is not bool:
             raise ValueError(f'networkInsights.{key} must be a boolean')
     interval = options.get('intervalSeconds', 60)
@@ -52,6 +52,10 @@ def validate_network_insights(options):
             raise ValueError('networkInsights.connectAddress must be a unicast IP address')
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError('networkInsights.connectPort must be between 1 and 65535')
+    if options.get('icmpEnabled') and (
+            not options.get('probesEnabled') or not options.get('connectAddress')
+            or ipaddress.ip_address(options['connectAddress']).version != 4):
+        raise ValueError('ICMP requires enabled probes and an IPv4 TCP endpoint')
     if 'dnsName' in options:
         name = options['dnsName']
         if isinstance(name, str):
@@ -95,6 +99,45 @@ def _tcp_check(address, port):
     return {'ok': True, 'latencyMs': round((time.monotonic() - started) * 1000, 1)}
 
 
+def _icmp_check(address):
+    """Send one Windows IPv4 echo. Local and unsupported errors stay unknown."""
+    import ctypes
+    from ctypes import c_uint32, c_uint16, c_void_p
+    import sys
+
+    unknown = {'ok': None, 'latencyMs': None}
+    if sys.platform != 'win32':
+        return unknown
+    try:
+        api = ctypes.WinDLL('iphlpapi.dll', winmode=0x800, use_last_error=True)  # System32 only
+        api.IcmpCreateFile.argtypes = []
+        api.IcmpCreateFile.restype = c_void_p
+        api.IcmpCloseHandle.argtypes = [c_void_p]
+        api.IcmpSendEcho.argtypes = [c_void_p, c_uint32, c_void_p, c_uint16,
+                                     c_void_p, c_void_p, c_uint32, c_uint32]
+        api.IcmpSendEcho.restype = c_uint32
+        handle = api.IcmpCreateFile()
+        if handle in (None, c_void_p(-1).value):
+            return unknown
+        try:
+            payload = ctypes.create_string_buffer(b'ServerByte')
+            reply = ctypes.create_string_buffer(512)
+            dest = int.from_bytes(socket.inet_aton(address), 'little')
+            count = api.IcmpSendEcho(handle, dest, payload, len(payload), None,
+                                     reply, len(reply), PROBE_TIMEOUT * 1000)
+            # The fixed prefix of ICMP_ECHO_REPLY contains three DWORDs.
+            source, status, elapsed = (c_uint32 * 3).from_buffer_copy(reply)
+            if count and status == 0 and source == dest:
+                return {'ok': True, 'latencyMs': elapsed}
+            if (status if count else ctypes.get_last_error()) == 11010:  # IP_REQ_TIMED_OUT
+                return {'ok': False, 'latencyMs': None}
+            return unknown
+        finally:
+            api.IcmpCloseHandle(handle)
+    except (OSError, AttributeError):
+        return unknown
+
+
 def _resolve(name, result):
     started = time.monotonic()
     try:
@@ -122,7 +165,7 @@ def _speed_download(url, stop_event):
             size = int(size_field)
             if not SPEED_MIN_BYTES <= size <= SPEED_MAX_BYTES:
                 return {'status': 'invalidResponse'}
-            started = time.monotonic()
+            started = time.perf_counter()
             received = 0
             while received < size:
                 if stop_event.is_set() or time.monotonic() >= deadline:
@@ -131,7 +174,7 @@ def _speed_download(url, stop_event):
                 if not data:
                     return {'status': 'incomplete'}
                 received += len(data)
-            elapsed = time.monotonic() - started
+            elapsed = time.perf_counter() - started
             if time.monotonic() >= deadline:
                 return {'status': 'timeout'}
             if elapsed <= 0:
@@ -218,6 +261,8 @@ class NetworkInsights:
         self._speed = {'status': 'pending' if self._speed_url else 'disabled'}
         self._lock = Lock()
         self._dns_result = None
+        self._echo = options.get('icmpEnabled', False)
+        self._echo_history = deque(maxlen=1440)
         self._tcp_history = deque(maxlen=1440)
         self._dns_history = deque(maxlen=1440)
         self._baselines = [deque(maxlen=120), deque(maxlen=120)]
@@ -310,6 +355,8 @@ class NetworkInsights:
         while not stop_event.is_set():
             if self._address:
                 self._record(self._tcp_history, _tcp_check(self._address, self._port))
+            if self._echo and not stop_event.is_set():
+                self._record(self._echo_history, _icmp_check(self._address))
             if self._dns_name and not stop_event.is_set():
                 self._record(self._dns_history, self._dns_check(stop_event))
             if self._measurement_path and not stop_event.is_set():
@@ -338,12 +385,13 @@ class NetworkInsights:
             result = {
                 'traffic': traffic,
                 'connectivity': self._probe_summary(self._address, self._tcp_history, now),
+                'echo': self._probe_summary(self._echo, self._echo_history, now),
                 'dns': self._probe_summary(self._dns_name, self._dns_history, now),
                 'measurements': measurements,
                 'speedTest': self._speed,
             }
             if compact:
-                for key in ('connectivity', 'dns'):
+                for key in ('connectivity', 'dns', 'echo'):
                     probe = result[key]
                     probe['history'] = probe['history'][-10:]
                     probe['observedOutages'] = probe['observedOutages'][-4:]

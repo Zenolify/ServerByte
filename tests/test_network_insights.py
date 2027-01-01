@@ -1,3 +1,4 @@
+import sys
 import json
 from pathlib import Path
 from email.message import Message
@@ -10,6 +11,32 @@ from network_insights import NetworkInsights, _measurements, _speed_download, va
 
 
 class NetworkInsightsTests(unittest.TestCase):
+    def test_echo_requires_explicit_ipv4_opt_in_and_excludes_unknown(self):
+        options = dict(icmpEnabled=True, connectAddress='192.0.2.1', connectPort=443)
+        with self.assertRaises(ValueError):
+            validate_network_insights(options)
+        options['probesEnabled'] = True
+        with self.assertRaises(ValueError):
+            validate_network_insights(dict(options, connectAddress='::1'))
+        session = NetworkInsights({'networkInsights': options}, '.')
+        for t, ok in ((10, True), (70, False), (130, None)):
+            stop = Event()
+            with (patch('network_insights._tcp_check', return_value={'ok': True}),
+                  patch('network_insights._icmp_check', return_value={'ok': ok}) as echo,
+                  patch('network_insights.time.time', return_value=t),
+                  patch.object(stop, 'wait', side_effect=lambda _: stop.set())):
+                session.run(stop)
+            echo.assert_called_once_with('192.0.2.1')
+        snapshot = session.snapshot(131, compact=True)
+        self.assertEqual(snapshot['echo']['failedProbePercent'], 50)
+        self.assertEqual(snapshot['echo']['probeAttempts'], 2)
+        self.assertEqual(snapshot['connectivity']['failedProbePercent'], 0)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows ICMP API')
+    def test_windows_echo_loopback(self):
+        from network_insights import _icmp_check
+        self.assertTrue(_icmp_check('127.0.0.1')['ok'])
+
     def test_default_has_passive_data_and_no_io(self):
         insights = NetworkInsights({}, '.')
         with (patch('network_insights.socket.socket') as connect,
@@ -137,10 +164,11 @@ class NetworkInsightsTests(unittest.TestCase):
         with patch('network_insights.build_opener') as opener:
             opener.return_value.open.return_value.__enter__.return_value = response
             url = 'https://test.example/speed.bin'
-            result = _speed_download(url, Event())
+            with patch('network_insights.time.perf_counter', side_effect=[100.0, 100.5]):
+                result = _speed_download(url, Event())
             self.assertEqual(result['status'], 'available')
             self.assertEqual(result['bytes'], 256 * 1024)
-            self.assertGreater(result['downloadBps'], 0)
+            self.assertEqual(result['downloadBps'], 524288)
             self.assertEqual(response.read1.call_count, 4)
             self.assertEqual(opener.call_args.args[0].proxies, {})
             request = opener.return_value.open.call_args.args[0]

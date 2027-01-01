@@ -58,10 +58,11 @@
     const d=section('network','Network · recent observations')
     const traffic=net.traffic.latest
     line(d,'Receive '+rate(traffic?.receiveBps)+' · Send '+rate(traffic?.sendBps)+' · '+net.traffic.anomalies.length+' unusual readings in 24 hours')
-    for(const [name,p] of [['TCP',net.connectivity],['DNS',net.dns]]){
+    for(const [name,p] of [['TCP',net.connectivity],['DNS',net.dns],['ICMP echo',net.echo]]){
       if(!p.enabled)continue
       const state=p.latest?.ok==null?'unknown':p.latest.ok?'reachable':'failed'
-      line(d,name+' · '+state+' · '+fmt(p.failedProbePercent,'%')+' failed across '+p.probeAttempts+' attempts')
+      line(d,name+' · '+state+' · '+fmt(p.failedProbePercent,'%')+
+        (name==='ICMP echo'?' echo loss across ':' failed across ')+p.probeAttempts+' attempts')
       line(d,'Recent checks · '+p.history.slice(-10).map(row=>row.ok===false?'failed':fmt(row.latencyMs,' ms')).join(' / '))
       for(const o of p.observedOutages.slice(-4)){
         line(d,when(o.firstFailureAt)+' · failures span '+(o.lastFailureAt-o.firstFailureAt)+' s · '+

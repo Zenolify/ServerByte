@@ -69,6 +69,11 @@ class IntelligentAlertTests(unittest.TestCase):
         self.alerts.observe(210, {}, services, {})
         self.assertEqual(self.alerts.snapshot(210), [])
 
+    def test_hot_readings_do_not_imply_throttling(self):
+        for t in (0, 30):
+            self.alerts.observe(t, {'thermal': {'temperatureC': 91, 'observedAt': t}}, {}, {})
+        self.assertEqual([a['id'] for a in self.alerts.snapshot(30)], ['resource/temperature'])
+
     def test_throttle_alert_requires_distinct_fresh_evidence(self):
         thermal = dict(thermal={'observedAt': 0, 'throttleEvidence': 'counter-increased'})
         for now in (0, 15, 30, 45, 60):
