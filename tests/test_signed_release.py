@@ -26,8 +26,10 @@ class CandidateTests(unittest.TestCase):
             digest = hashlib.sha256(b'fixture').hexdigest()
             self.installer.with_suffix('.exe.sha256').write_text(digest + '  ' + self.installer.name)
 
-    def exercise(self, signatures, draft=False, tamper=False):
-        with patch.object(release, 'source', return_value='a'*40), \
+    def exercise(self, signatures, draft=False, tamper=False, tag='a'*40):
+        with patch.object(release, 'ROOT', self.folder / 'checkout'), \
+                patch.object(release, 'source', return_value='a'*40), \
+                patch.object(release.subprocess, 'check_output', return_value=tag), \
                 patch.object(release, 'signature', side_effect=signatures), \
                 patch.object(release.subprocess, 'run', side_effect=self.build) as self.run_command:
             if tamper:
@@ -50,8 +52,13 @@ class CandidateTests(unittest.TestCase):
         self.exercise(self.trusted(), draft=True)
         args = self.run_command.call_args.args[0]
         self.assertEqual(args[:3], ['gh', 'release', 'create'])
-        for flag in ('--draft', '--prerelease', 'a'*40, 'Zenolify/ServerByte'):
+        for flag in ('--draft', '--prerelease', '--verify-tag', 'Zenolify/ServerByte'):
             self.assertIn(flag, args)
+
+    def test_refuse_mismatched_remote_tag_before_upload(self):
+        with self.assertRaisesRegex(ValueError, 'tag'):
+            self.exercise(self.trusted(), draft=True, tag='b'*40)
+        self.assertEqual(self.run_command.call_count, 1)
 
     def test_reject_wrong_signers_version_untrusted_or_changed_bytes(self):
         good = self.trusted()

@@ -57,9 +57,14 @@ def candidate(output, publisher, timestamp, notes, beta=False, draft=False):
     installer = output / manifest['file']
     tag = 'v' + manifest['version']
     if draft:
+        tagged = subprocess.check_output(
+            ['gh', 'api', f'repos/{REPO}/commits/refs/tags/{tag}', '--jq', '.sha'],
+            cwd=ROOT, text=True).strip()
+        if tagged != commit:
+            raise ValueError('The remote release tag does not identify the reviewed commit')
         subprocess.run(['gh', 'release', 'create', tag, '--repo', REPO, '--draft',
-                        '--target', commit, '--title', 'ServerByte ' + manifest['version'],
-                        '--notes', text + '\n\nWindows installer SHA-256: ' + manifest['sha256'],
+                        '--verify-tag', '--title', 'ServerByte ' + manifest['version'],
+                        '--notes=' + text + '\n\nWindows installer SHA-256: ' + manifest['sha256'],
                         *(['--prerelease'] if beta else []), str(installer),
                         str(installer.with_suffix('.exe.sha256')), str(output / 'build.json')],
                        cwd=ROOT, check=True)

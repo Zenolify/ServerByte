@@ -150,6 +150,13 @@ class UpgradeBackupTests(unittest.TestCase):
         backup.verify_restore(self.root)
         self.assertTrue(backup.verification_status(self.root)['current'])
 
+    def test_invalid_restore_timestamp_does_not_break_update_centre(self):
+        self.prepare()
+        backup.complete(self.root)
+        record = backup._store(self.root) / backup._VERIFICATION
+        record.write_text('{"verified_at":"0001-01-01T00:00:00+23:59"}')
+        self.assertIsNone(backup.verification_status(self.root)['verified_at'])
+
     def test_failed_verification_preserves_last_success_and_cleans_temporary_files(self):
         self.accounts.unlink()
         self.prepare()

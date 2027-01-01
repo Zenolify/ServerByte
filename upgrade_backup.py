@@ -321,9 +321,9 @@ def verification_status(root):
     try:
         record = json.loads(read_bounded(store / _VERIFICATION, 8192))
         recorded_at = datetime.fromisoformat(record['verified_at'])
-        if recorded_at.utcoffset() is not None:
-            saved = recorded_at
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        if recorded_at.utcoffset() is not None and 1971 <= recorded_at.year <= 9998:
+            saved = recorded_at.astimezone(timezone.utc)
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
         record = {}
     try:
         snapshot = _verification_snapshot(store)

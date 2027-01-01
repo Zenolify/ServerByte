@@ -63,16 +63,19 @@ def main():
     args = parser.parse_args()
     if any(k.startswith(('SERVERBYTE_', 'FROSTBYTE_')) for k in os.environ):
         raise ValueError('Use the clean default fixture profile')
-    def value(key, name):
+    def value(key, name=None):
         try:
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0,
-                                winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as handle:
-                return winreg.QueryValueEx(handle, name)[0]
+            handle = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0,
+                                    winreg.KEY_READ | winreg.KEY_WOW64_64KEY)
         except FileNotFoundError:
             return None
+        with handle:
+            if name is None:
+                return True
+            return winreg.QueryValueEx(handle, name)[0]
     installed = value(r'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Zenolify.ServerByte_is1',
                       'DisplayVersion')
-    service = value(r'SYSTEM\CurrentControlSet\Services\ServerByte', 'ImagePath')
+    service = value(r'SYSTEM\CurrentControlSet\Services\ServerByte')
     checkpoint(args.stage, args.record, Path(os.environ['LOCALAPPDATA']) / 'ServerByte',
                Path(os.environ['ProgramW6432']) / 'ServerByte',
                Path(os.environ['ProgramData']) / 'Microsoft/Windows/Start Menu/Programs/ServerByte',
