@@ -60,6 +60,12 @@ Live graphs refresh every two seconds while visible. The first minute can be spa
 
 History builds while ServerByte runs, even with the browser closed. Gaps in monitoring are excluded from availability. On Windows, allow two samples for [physical disk rates](docs/monitoring.md#read-windows-storage). Unavailable mappings stay blank. Temperature and drive failure prediction depend on hardware and are off by default.
 
+### Review health signals on the server
+
+Open **Monitor → Health signals** as a local administrator. Expand [Resources](docs/resource-trends.md), [Network](docs/network-insights.md) or [Service reliability](docs/service-intelligence.md). [Advisories](docs/intelligent-alerts.md) suggest checks without performing recovery. Internet checks, speed tests and optional sensor collection start disabled.
+
+Under **Health report**, choose **Daily**, **Weekly** or **30 days**. Check the sample counts and unknown time before comparing periods. A full 30-day comparison needs 60 days of retained observations. Use **Download CSV** or **Print / Save PDF** to keep a copy. [Read how scores and coverage work](docs/health-reports.md).
+
 ## Configure your checks
 
 Use the wizard to **add** common checks, or open **Server settings and backups** on the local Dashboard. The [local admin guide](docs/local-admin.md) covers service editing, peer servers and backups. Edit advanced options in your private `home.json`. Reopen ServerByte to apply changes. Here is a complete example for a fresh installation.

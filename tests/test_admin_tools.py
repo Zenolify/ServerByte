@@ -47,6 +47,15 @@ class AdminToolsTests(unittest.TestCase):
         return self.tools.mutate(dict(action=action, revision=self.tools.snapshot()['revision'],
                                       confirm=True, **kwargs))
 
+    def test_dependencies_follow_service_edits(self):
+        self.initial['serviceDependencies'] = {'Containers': ['Web'], 'Web': []}
+        self.config.write_text(json.dumps(self.initial))
+        self.do('save-service', previous='Web', name='Website', port=8081)
+        self.assertEqual(json.loads(self.config.read_bytes())['serviceDependencies'],
+                         {'Containers': ['Website'], 'Website': []})
+        self.do('remove-service', name='Website')
+        self.assertEqual(json.loads(self.config.read_bytes())['serviceDependencies'], {'Containers': []})
+
     def test_revisions_and_confirmation_preserve_existing_configuration(self):
         original = self.tools.snapshot()
         self.assertNotIn('credentials must stay private', json.dumps(original))

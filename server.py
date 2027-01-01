@@ -348,7 +348,7 @@ class Handler(SimpleHTTPRequestHandler):
                                      or path not in ('/', '/index.html', '/app.js', '/style.css',
                                                      '/dashboard.js', '/dashboard.css', '/admin-tools.js', '/admin-tools.css',
                                                      '/reports.js', '/accounts.js', '/accounts.css', '/portal.js', '/portal.css',
-                                                     '/insights3.js', '/insights3.css', '/route-save.js',
+                                                     '/intelligence.js', '/intelligence.css', '/insights3.js', '/insights3.css', '/route-save.js',
                                                      '/remote-access.js', '/remote-access.css', '/manifest.webmanifest', '/sw.js', '/mobile.js', '/mobile.css',
                                                      '/companion.html', '/companion.js', '/companion.css',
                                                      '/diagnostics.js', '/diagnostics.css', '/apple-touch-icon.png',
@@ -448,6 +448,17 @@ class Handler(SimpleHTTPRequestHandler):
             return self.account_request()
         elif path == '/api/admin-tools':
             return self.admin_request()
+        elif path == '/api/health-report':
+            from health_reports import summary
+            try:
+                query = parse_qs(urlsplit(self.path).query, max_num_fields=1, keep_blank_values=True)
+                if query.get('days') not in (['1'], ['7'], ['30']):
+                    raise ValueError
+                self.send_json(summary(self.pet.station, int(query['days'][0])))
+            except ValueError:
+                self.send_json({'error': 'Choose 1, 7 or 30 days.'}, 400)
+            except sqlite3.Error:
+                self.send_json({'error': 'History unavailable.'}, 503)
         elif path == '/api/insights3':
             from web_reports import summary
             try:
@@ -478,6 +489,8 @@ class Handler(SimpleHTTPRequestHandler):
                     state.update(self.pet.station.snapshot(view, dashboard_uptime=True))
                 else:
                     state.update(self.pet.station.snapshot(view))
+                if view == 'monitor':
+                    state['intelligence'] = self.pet.station.intelligence()
                 if view in ('monitor', 'developer'):
                     state['localHardware'] = self.pet.station.insights.snapshot()
             if not self.viewer and view in ('dashboard', 'all'):
@@ -723,6 +736,9 @@ def serve(args, cfg, access, *, ready=None, stop_event=None, boot_host=None, ins
             start(pet.sample_loop, pet.station.pulse)
             start(pet.station.run)
             if not service:
+                options = cfg.get('networkInsights', {})
+                if any(options.get(k) for k in ('probesEnabled', 'measurementsEnabled', 'speedTestEnabled')):
+                    start(pet.station.network_insights.run, pet.stop)
                 start(pet.station.background)
                 start(pet.note_loop, args.note_interval)
                 if pet.trigger.key:

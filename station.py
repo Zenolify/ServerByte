@@ -1,6 +1,10 @@
 """Local monitor. Slow probes and outbound messages run outside the database lock."""
 from collections import deque
 import insights
+from resource_trends import ResourceTrends
+from network_insights import NetworkInsights
+from service_intelligence import ServiceIntelligence
+from intelligent_alerts import IntelligentAlerts
 import maintenance
 import copy
 import os
@@ -97,6 +101,12 @@ class Station:
         apply_pending_restore(self.db, pet.data_dir)
         self.push = web_push.Channel(self.db, self.lock)
         self.settings = {**DEFAULTS, **self.read('settings', {})}
+        self.resource_trends = ResourceTrends(cfg)
+        self.network_insights = NetworkInsights(cfg, pet.data_dir)
+        self.service_intelligence = ServiceIntelligence(cfg)
+        self.advisories = IntelligentAlerts()
+        self.inventory_at = None
+        self.analysis_unavailable = False
         self.insights = insights.SystemStats(cfg, pet.data_dir)
         self.progress = dict(xp=0, streak=0, rescues=0, last=0, uptimeMilestone=0)
         self.progress.update(self.read('progress', {}))
@@ -417,8 +427,29 @@ class Station:
                                                    self.services, self.incidents)
                 except (AttributeError, TypeError, ValueError):
                     pass  # Keep monitoring while a previous cache expires.
+        # Optional analysis runs only after committing the monitoring transaction.
+        with self.lock:
+            try:
+                self.resource_trends.observe(now, vitals, self.insights.snapshot(for_trends=True))
+                self.service_intelligence.observe(now, readings, self.docker, self.containers, self.inventory_at)
+                self.advisories.observe(now, self.resource_trends.snapshot(now, alerts_only=True),
+                                        self.service_intelligence.snapshot(now),
+                                        self.network_insights.snapshot(now, compact=True))
+                self.analysis_unavailable = False
+            except (AttributeError, LookupError, TypeError, ValueError, ArithmeticError):
+                self.analysis_unavailable = True
         if health is not None:
             health_cache.write_health(self.pet.data_dir, health)
+
+    def intelligence(self):
+        now = int(time.time())
+        with self.lock:
+            if self.analysis_unavailable:
+                return {'unavailable': True}
+            return dict(resources=self.resource_trends.snapshot(now, compact=True),
+                        services=self.service_intelligence.snapshot(now),
+                        network=self.network_insights.snapshot(now, compact=True),
+                        alerts=self.advisories.snapshot(now))
 
     def history(self, days):
         if days not in (1, 7, 30, '5m', '15m', '1h'):
@@ -557,6 +588,7 @@ class Station:
             else:
                 self.network = [None, None]
             self._network_at, self._network_previous = now, totals
+            self.network_insights.observe(time.time(), self.network)
             self._live.append((now, vitals['cpuPercent'], vitals['memoryPercent'],
                                vitals['diskPercent'], *self.network))
 
@@ -701,6 +733,7 @@ class Station:
                 rows, status = {}, 'Unavailable'
             with self.lock:
                 self.containers, self.docker = rows, status
+                self.inventory_at = int(time.time()) if status == 'Connected' else None
         finally:
             with self.lock:
                 self._inventory_busy = False
@@ -799,5 +832,5 @@ class Station:
                     self.request_recovery()
                 except sqlite3.Error:
                     pass  # _transaction marks failed samples unavailable for recovery.
-                self.insights.poll()
+                self.insights.poll(self.resource_trends.optional_interval_seconds(int(time.time())))
                 self.pet.stop.wait(self.cfg.get('serviceIntervalSeconds', 15))

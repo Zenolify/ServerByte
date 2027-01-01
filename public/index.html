@@ -20,6 +20,8 @@
 <link rel="stylesheet" href="/accounts.css">
 <script defer src="/route-save.js"></script><script defer src="/remote-access.js"></script>
 <script defer src="/accounts.js"></script><script defer src="/insights3.js"></script>
+<link rel="stylesheet" href="/intelligence.css">
+<script defer src="/intelligence.js"></script>
 <script defer src="/app.js"></script><script defer src="/mobile.js"></script>
 </head>
 <body>
@@ -101,6 +103,13 @@
 <div class="line title"><h1>Server health</h1><div id="period" class="tools"><button data-days="live">Live · 1 min</button><button data-days="5m">5 min</button><button data-days="15m">15 min</button><button data-days="1h">1 hour</button><button data-days="1" class="primary">24 hours</button><button data-days="7">7 days</button><button data-days="30">30 days</button></div></div>
 <p id="live-range" hidden>Last 60 seconds · Updates every 2 seconds. Gaps indicate missing samples. Service checks keep their usual schedule.</p>
 <div class="pair" id="charts"></div>
+<div id="intelligence" data-admin hidden>
+<article><h2>Health signals</h2><div id="signals"></div></article>
+<article id="health-report"><div class="line"><h2>Health report</h2>
+<div class="tools"><button data-period="1">Daily</button><button data-period="7">Weekly</button><button data-period="30">30 days</button></div></div>
+<div id="report-content" aria-live="polite">Choose a period to compare it with the previous one.</div>
+<div class="tools" id="report-export" hidden><button id="report-csv">Download CSV</button><button id="report-print">Print / Save PDF</button></div></article>
+</div>
 <article id="windows-storage" hidden><h2>Windows drives</h2><div id="drives"></div></article>
 <article><h2>Service checks</h2><div id="checks"></div></article>
 <article id="trend-panel"><h2>Usage &amp; trends</h2><div id="trend"></div></article>

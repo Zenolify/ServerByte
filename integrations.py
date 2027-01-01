@@ -64,7 +64,7 @@ def validate_config(cfg):
                            ('networkIntervalSeconds', 5, 60), ('retentionDays', 1, 365)):
         if key in cfg and (type(cfg[key]) is not int or not low <= cfg[key] <= high):
             raise ValueError(f'{key} must be an integer from {low} to {high}')
-    for option in ('driveHealth', 'exportMcpHealth', 'processStats', 'cpuTemperature'):
+    for option in ('driveHealth', 'exportMcpHealth', 'processStats', 'cpuTemperature', 'adaptiveSampling'):
         if type(cfg.get(option, False)) is not bool:
             raise ValueError(f'{option} must be a boolean')
     names = set()
@@ -96,6 +96,10 @@ def validate_config(cfg):
                 if container in names or not CONTAINER_NAME.fullmatch(container):
                     raise ValueError('Container names must be valid and unique')
                 names.add(container)
+    from network_insights import validate_network_insights
+    from service_intelligence import validate_service_dependencies
+    validate_network_insights(cfg.get('networkInsights', {}))
+    validate_service_dependencies(cfg)
     return cfg
 
 

@@ -353,6 +353,12 @@ class AdminTools:
                 raise AdminError('This entry is no longer saved.', 409)
             if group == 'services' and not _simple(rows[name]):
                 raise AdminError('Remove this advanced check from the local settings file.')
+            if group == 'services':
+                graph = config.get('serviceDependencies', {})
+                graph.pop(name, None)
+                for upstreams in graph.values():
+                    if name in upstreams:
+                        upstreams.remove(name)
             del rows[name]
             return
         previous = body.get('previous')
@@ -390,6 +396,12 @@ class AdminTools:
                     spec.pop(key, None)
             rows[name] = spec
         if previous is not None and previous != name:
+            if group == 'services' and 'serviceDependencies' in config:
+                config['serviceDependencies'] = {
+                    name if key == previous else key:
+                        [name if dep == previous else dep for dep in upstreams]
+                    for key, upstreams in config['serviceDependencies'].items()
+                }
             del rows[previous]
 
     def _settings_backup(self, root, config):

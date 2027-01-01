@@ -440,6 +440,15 @@ class HomeTests(unittest.TestCase):
             self.assertEqual(self.s.live_history(), {'points': []})
             self.assertFalse(sql)
 
+    def test_analysis_does_not_recount_cached_network_readings(self):
+        with patch.object(self.s.network_insights, 'observe') as observe, patch.object(
+                host_metrics, 'network', return_value=(10, 20)):
+            self.s.pulse()
+            self.sample(True)
+            self.sample(True)
+            self.assertEqual(observe.call_count, 1)
+            self.assertNotIn('unavailable', self.s.intelligence())
+
     def test_idle_network_sampling_and_visible_companion(self):
         with patch('station.time.monotonic') as clock, patch.object(host_metrics, 'network') as read:
             read.side_effect = [(100, 100), (250, 400), (290, 420), (590, 720)]

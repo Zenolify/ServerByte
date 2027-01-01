@@ -312,6 +312,13 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                     expect(page.locator('#server-tower')).to_be_visible()
                 if view == 'monitor':
                     expect(page.locator('#charts svg')).to_have_count(4)
+                    expect(page.locator('#signals summary').first).to_contain_text('Resources')
+                    page.click('#health-report [data-period="7"]')
+                    expect(page.locator('#report-content')).to_contain_text('Service availability')
+                    with page.expect_download() as export:
+                        page.click('#report-csv')
+                    assert export.value.suggested_filename == 'serverbyte-7d.csv'
+                    assert 'Unknown (s)' in export.value.path().read_text()
                     expect(page.locator('#cost')).to_contain_text('£1.26')
                     expect(page.locator('#usage-report')).to_be_visible()
                     primary = page.locator('#drives .row').filter(has_text='C:')

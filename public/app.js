@@ -505,6 +505,7 @@ async function refresh(){
     window.remoteAccess?.setEnabled(!next.readOnly)
     window.serverByteAccounts?.setEnabled(!next.readOnly, next.browserAccounts===true)
     window.reportAccess?.(!next.readOnly?'admin':next.role==='operator'?'operator':null)
+    window.renderIntelligence(next.intelligence)
     $('logout').hidden=!next.browserLogin
     $('viewer').hidden=!next.readOnly
     $('viewer').textContent=next.role==='operator'?'Operator · Read-only':'Read-only'
