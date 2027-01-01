@@ -27,6 +27,19 @@ Setup validates the active configuration when it opens. If it finds an error, fo
 
 If the port is occupied, open the running ServerByte from the tray or stop that copy before launching the new settings. Windows can also reserve ports or report an exclusive bind as an access denial. If the port remains unavailable after you close ServerByte, check with your administrator. The result applies only at the time of the check. You can save settings while the port is in use. If desktop launch still fails, use the portable **Console** option for the startup error.
 
+## Troubleshooting and recovery wizard
+
+Choose **Troubleshoot…** in Setup. Use **ServerByte Setup** from the Windows Start menu or `Setup-ServerByte.cmd` in the extracted portable folder. The wizard also opens from the setup health screen if settings are broken.
+
+| Symptom | What the wizard helps you do |
+| --- | --- |
+| Setup rejects my settings | Read a validation hint and recheck the active JSON after editing it in a private local editor. |
+| The desktop app or dashboard will not open | Find a running copy and choose **Recheck** to validate the current settings, check the launch files and test the loopback port. |
+| I need to restore a previous configuration | Preserve the current JSON, copy a known-good backup into place manually and recheck the restored configuration. |
+| A service or Docker appears unavailable | Check the service and Docker locally and review the dashboard's Diagnostics view when available. |
+
+The wizard reports fixed hints and JSON syntax locations. It keeps file contents, custom paths and environment values private. It applies no fixes itself. If you edited a configuration that Setup had already loaded, or changed an environment variable, close and reopen Setup.
+
 ## Configuration and rollback
 
 Setup uses the same validators as the dashboard for services, authentication and notification settings. It rejects malformed JSON, duplicate keys, linked files, files over 1 MiB and unsafe private paths. It also checks the original contents again before writing. Keep editors and other setup windows closed while saving. Use a trusted local filesystem. Concurrent external file changes are not transactionally locked.
