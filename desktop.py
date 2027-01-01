@@ -1,6 +1,7 @@
 """Interactive Windows dashboard. Only controls the server started here."""
 from pathlib import Path
 import argparse
+import json
 from http.client import HTTPException
 import os
 import queue
@@ -341,17 +342,23 @@ class Dashboard:
             review = self.configuration.review(source, scheduled=scheduled)
         except UnsavedConfiguration:
             messagebox.showerror('Settings rejected', 'Save settings in ServerByte Setup first.', parent=window)
+            return
         except CONFIG_ERRORS:
             messagebox.showerror('Settings rejected', 'Choose a valid ServerByte configuration file.', parent=window)
             return
-        _, _, services, peers = review
+        original, proposed, services, peers = review
+        current_days = json.loads(original).get('retentionDays', 30)
+        new_days = json.loads(proposed).get('retentionDays', 30)
+        retention = f'History retention: {current_days} → {new_days} days. '
+        if new_days < current_days:
+            retention += 'Older history may be permanently deleted. The settings backup does not include history. '
         if not messagebox.askyesno(
                 'Apply monitor settings?',
                 f'Replace the saved monitor settings with {services} service checks and {peers} peers? '
                 'New and changed checks will be observe-only and omit local-only options. New or changed '
-                'Immich, Jellyfin, Nextcloud, Syncthing and Caddy checks will use TCP. A shorter retention period '
-                'can expire monitor history. ServerByte saves a private copy of the current settings first. '
-                'Reopen ServerByte to apply the changes.', parent=window):
+                'Immich, Jellyfin, Nextcloud, Syncthing and Caddy checks will use TCP. '
+                f'{retention}ServerByte saves a private copy of the current settings first. '
+                'Reopen ServerByte to apply the changes.', parent=window, default='no'):
             return
         if self.stopping:
             return

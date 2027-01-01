@@ -129,6 +129,26 @@ class DesktopConfigurationTests(unittest.TestCase):
             self.feature.review(self.portable)
         self.assertEqual(list(self.data.iterdir()), [])
 
+    def test_desktop_rejects_unsaved_config_and_warns_before_shortening_retention(self):
+        import desktop
+        app = SimpleNamespace(stopping=False, configuration=self.feature, configuration_window=None)
+        self.feature.export(self.portable)
+        record = json.loads(self.portable.read_bytes())
+        record['configuration']['retentionDays'] = 2
+        self.portable.write_text(json.dumps(record))
+        previous = self.settings.read_bytes()
+        with patch.object(desktop.messagebox, 'askyesno', return_value=False) as confirm:
+            desktop.Dashboard.review_configuration(app, self.portable)
+            self.assertIn('30 → 2 days', confirm.call_args.args[1])
+            self.assertIn('permanently deleted', confirm.call_args.args[1])
+            self.assertEqual(confirm.call_args.kwargs['default'], 'no')
+            self.assertEqual(self.settings.read_bytes(), previous)
+            self.settings.unlink()
+            with patch.object(desktop.messagebox, 'showerror') as error:
+                desktop.Dashboard.review_configuration(app, self.portable)
+                error.assert_called_once()
+                confirm.assert_called_once()
+
     def test_import_rejects_public_paths_and_links(self):
         public = self.root / 'public'
         public.mkdir()
