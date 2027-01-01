@@ -24,6 +24,12 @@ class InstalledUpdates(Updates):
         status = self.status()
         return {key: status[key] for key in ('current', 'latest', 'channel', 'state')}
 
+    def restore_check_status(self):
+        return backup.verification_status(self.state_dir)
+
+    def verify_restore(self):
+        backup.verify_restore(self.state_dir)
+
     def handoff(self, action):
         """Called after the desktop, request handlers and database have stopped."""
         kind, selected = action

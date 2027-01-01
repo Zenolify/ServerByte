@@ -35,6 +35,12 @@ Open **Update centre** on the installed Windows desktop. Stable is the default. 
 
 Managed upgrades and downgrades require both builds to support this protocol (0.3.1 onward). Do not install an unrelated third version while a transaction is pending. A deliberate downgrade takes a new snapshot of current data. It does not rewind history to an earlier upgrade.
 
+## Test a retained backup
+
+In the installed desktop's **Update centre**, choose **Test backup restore** after ServerByte has created an upgrade snapshot. ServerByte copies the saved settings, account file and history database that were present into a private temporary folder under `upgrade-backup`. It checks the copied files against the snapshot manifest and runs SQLite's integrity check on the copied database, then removes the temporary folder. Allow enough free space for a second copy of the snapshot.
+
+The desktop records the last successful check in local time. It marks the result stale if the retained snapshot changes or is unavailable. Run the check again after a new upgrade backup. A pass covers the retained files and SQLite structure at the time shown. A full rollback also depends on access to the original paths and the previous installer, and on that build starting successfully. The check leaves the running monitor and live files alone.
+
 ## Signing and testing a release
 
 Use the [private signing build](windows5.md#desktop-shortcuts-and-publisher-identity) only with an existing trusted signing identity and timestamp service. Keep the private key outside CI and the repository. Sign and verify the bundled executable, package it, sign and verify setup, then compute SHA-256. Check both signatures with SignTool /pa /v. Keep the unsigned manifest workflow separate. With separate release approval, use a unique numeric tag, matching filename and signed X.Y.Z.0 installer version, release notes and GitHub asset digest. Mark beta builds as prereleases. Retain the exact running version and previous signed assets. A certificate change requires a separately verified manual upgrade.

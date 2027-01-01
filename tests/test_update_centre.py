@@ -86,6 +86,23 @@ class UpdateCentreTests(unittest.TestCase):
         self.assertIs(serve.call_args.kwargs['installed_updater'], self.app.updater)
         self.assertEqual(events.get_nowait(), 'stopped')
 
+    def test_restore_check_is_manual_and_does_not_request_shutdown(self):
+        def run_worker(target):
+            return Mock(start=target)
+
+        with (patch.object(desktop.threading, 'Thread', side_effect=run_worker),
+              patch.object(self.app, 'refresh_updates'),
+              patch.object(self.app, 'stop') as stop):
+            self.app.test_backup_restore()
+            self.assertTrue(self.app.updating)
+            self.app.test_backup_restore()
+            self.app.updater.verify_restore.assert_called_once()
+            self.app.root.after.call_args.args[1]()
+        self.assertFalse(self.app.updating)
+        self.assertIn('passed', self.app.restore_check_message)
+        self.app.updater.launch.assert_not_called()
+        stop.assert_not_called()
+
     @unittest.skipUnless(desktop.os.name == 'nt', 'Windows Tk update centre')
     def test_windows_update_centre_renders_cached_release_without_launch(self):
         root = desktop.tk.Tk()
@@ -97,6 +114,7 @@ class UpdateCentreTests(unittest.TestCase):
         updater.automatic.return_value = False
         updater.channel.return_value = 'beta'
         updater.choices.return_value = (None, None)
+        updater.restore_check_status.return_value = dict(available=False, current=False, verified_at=None)
         with patch.object(desktop, 'Tray', return_value=None), patch.object(desktop.threading, 'Thread'):
             app = desktop.Dashboard(root, updater=updater)
             app.update_options()
@@ -106,3 +124,5 @@ class UpdateCentreTests(unittest.TestCase):
             self.assertIn('0.3.2', app.update_versions.cget('text'))
             updater.launch.assert_not_called()
             updater.check.assert_not_called()
+            updater.verify_restore.assert_not_called()
+            self.assertEqual(str(app.restore_check_button.cget('state')), 'disabled')

@@ -19,6 +19,14 @@ The wizard is a portable Python program. Run it as the Windows account that will
 5. Review the additions and local access warning. Existing labels are matched without regard to case and kept unchanged. A service configured under a different name may already cover the same port. Leave that preset unchecked. A blank selection on a new installation enables host monitoring alone.
 6. Choose **Save settings**. The checklist shows the full launcher path for your copy of ServerByte. Choose **Open desktop app** to start monitoring. Tick **Open dashboard in browser when the desktop app starts** to open the local dashboard once the monitor is ready. This choice applies to this launch only. **Copy address** copies the local URL for use on the same PC. For troubleshooting a portable copy, choose **Console** instead. A second dashboard cannot use the same database. Stop a running copy before restarting it with new settings. An existing configuration may enable recovery, alerts or other integrations when the dashboard starts.
 
+## Setup health check
+
+Setup validates the active configuration when it opens. If it finds an error, follow the on-screen instruction and choose **Retry**. A missing default `home.json` is normal on first run. A custom configuration referenced by `SERVERBYTE_CONFIG` must already exist. JSON syntax messages give a line and column without printing the file contents.
+
+**Review changes** automatically checks the launch files and the dashboard's IPv4 loopback address at `127.0.0.1:8000`. Choose **Recheck setup health** after fixing a launch issue. This check briefly binds one socket and closes it immediately. It sends no traffic, starts no listeners, and makes no changes to files, firewall rules, startup tasks or services. The optional **Check this PC** service detection is a separate action.
+
+If the port is occupied, open the running ServerByte from the tray or stop that copy before launching the new settings. Windows can also reserve ports or report an exclusive bind as an access denial. If the port remains unavailable after you close ServerByte, check with your administrator. The result applies only at the time of the check. You can save settings while the port is in use. If desktop launch still fails, use the portable **Console** option for the startup error.
+
 ## Configuration and rollback
 
 Setup uses the same validators as the dashboard for services, authentication and notification settings. It rejects malformed JSON, duplicate keys, linked files, files over 1 MiB and unsafe private paths. It also checks the original contents again before writing. Keep editors and other setup windows closed while saving. Use a trusted local filesystem. Concurrent external file changes are not transactionally locked.

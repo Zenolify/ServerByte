@@ -22,6 +22,8 @@ ServerByte shows CPU, memory, disk space and service health on a private dashboa
 
 ## Five-minute Windows quickstart
 
+**Windows installer** — [Check GitHub Releases](https://github.com/Zenolify/ServerByte/releases) for a published installer. If none is listed, use the portable ZIP below. Unsigned Actions builds are for isolated testing. [Installer checks and signing](docs/release-validation.md)
+
 1. [Download the portable ZIP](https://github.com/Zenolify/ServerByte/archive/refs/heads/main.zip). Choose **Extract All** and keep the folder somewhere private. You need [Python 3.10 or newer](https://www.python.org/downloads/windows/) with Tcl/Tk.
 2. Open the extracted folder containing `Setup-ServerByte.cmd` and double-click it. Windows may hide the `.cmd` extension.
 3. Leave all boxes unchecked for CPU, RAM and drives only. To add services, choose **Check this PC** and tick only those you recognise. New checks are observe-only. Existing recovery permissions are preserved.

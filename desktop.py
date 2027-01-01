@@ -77,6 +77,7 @@ class Dashboard:
         self.updates_window = None
         self.updating = False
         self.update_progress = ''
+        self.restore_check_message = ''
         self.pending_handoff = None
         self.handoff = None
         self.mini = None
@@ -235,7 +236,7 @@ class Dashboard:
         window = self.updates_window = tk.Toplevel(self.root)
         window.title('ServerByte update centre')
         window.configure(padx=18, pady=16)
-        window.minsize(530, 520)
+        window.minsize(530, 610)
         ttk.Label(window, text='Update centre', font=('Segoe UI', 16, 'bold')).pack(anchor='w')
         self.update_versions = ttk.Label(window)
         self.update_versions.pack(anchor='w', pady=(4, 12))
@@ -303,6 +304,13 @@ class Dashboard:
                                         command=self.manual_upgrade)
         self.manual_button.pack(side='left', padx=(0, 8))
         ttk.Button(manual, text='Open GitHub Actions', command=self.open_builds).pack(side='left')
+        ttk.Separator(window).pack(fill='x', pady=(10, 4))
+        self.restore_check_button = ttk.Button(window, text='Test backup restore', command=self.test_backup_restore)
+        self.restore_check_button.pack(anchor='w')
+        self.restore_check_label = ttk.Label(window, wraplength=500, justify='left')
+        self.restore_check_label.pack(anchor='w', pady=(4, 0))
+        ttk.Label(window, wraplength=500, justify='left',
+                  text='Checks saved file checksums and SQLite integrity on private temporary copies.').pack(anchor='w')
         self.refresh_updates()
 
     def open_builds(self):
@@ -330,6 +338,7 @@ class Dashboard:
                                     else 'Check for updates')
         can_exit = not busy and self.http is not None
         self.manual_button.configure(state='normal' if can_exit else 'disabled')
+        self.refresh_restore_check(can_exit)
         notes = status['notes'] or 'Release notes are unavailable.'
         if self.release_notes.get('1.0', 'end-1c') != notes:
             self.release_notes.configure(state='normal')
@@ -348,6 +357,54 @@ class Dashboard:
                            state='normal' if can_exit else 'disabled',
                            command=lambda action=action, version=version: self.launch_update(action, version)
                            ).pack(side='left', padx=(0, 8))
+
+    def refresh_restore_check(self, ready):
+        try:
+            status = self.updater.restore_check_status()
+        except UPDATE_ERRORS:
+            status = {'available': False, 'verified_at': None, 'current': False}
+        self.restore_check_button.configure(state='normal' if ready and status['available'] else 'disabled')
+        lines = []
+        if self.restore_check_message:
+            lines.append(self.restore_check_message)
+        if status['verified_at']:
+            verified = status['verified_at'].astimezone().strftime('%Y-%m-%d %H:%M:%S %Z')
+            lines.append(f'Last successful restore check: {verified}.')
+            if not status['current']:
+                lines.append('That check is stale. The current snapshot has not been verified.')
+        elif not self.restore_check_message:
+            lines.append('No successful restore check recorded.')
+        if not status['available']:
+            lines.append('No usable upgrade snapshot is available.')
+        self.restore_check_label.configure(text=' '.join(lines))
+
+    def test_backup_restore(self):
+        if self.updating or self.stopping or self.http is None:
+            return
+        self.updating = True
+        self.restore_check_message = 'Testing private temporary copies of the upgrade backup...'
+        self.refresh_updates()
+        result = queue.SimpleQueue()
+
+        def worker():
+            try:
+                self.updater.verify_restore()
+            except UPDATE_ERRORS:
+                result.put('Restore check failed. The upgrade backup could not be verified.')
+            else:
+                result.put('Temporary restore passed file checksum and SQLite integrity checks for files present.')
+
+        def finish():
+            try:
+                self.restore_check_message = result.get_nowait()
+            except queue.Empty:
+                self.root.after(150, finish)
+                return
+            self.updating = False
+            self.refresh_updates()
+
+        threading.Thread(target=worker).start()
+        self.root.after(150, finish)
 
     def automatic_tick(self):
         if self.http and self.updater.automatic() and self.updater.due():

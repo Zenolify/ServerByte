@@ -8,7 +8,7 @@ import re
 from release_check import installed_version
 
 
-def prepare(directory, commit):
+def build_metadata(directory, commit):
     if not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise ValueError('Expected a full commit ID')
     version = '.'.join(map(str, installed_version()))
@@ -24,6 +24,11 @@ def prepare(directory, commit):
         raise ValueError('Installer checksum or version does not match')
     manifest = dict(version=version, source=commit, file=installer.name, sha256=digest.hexdigest(),
                     bytes=installer.stat().st_size, signed=False)
+    return manifest
+
+
+def prepare(directory, commit):
+    manifest = build_metadata(directory, commit)
     with (directory / 'build.json').open('x', encoding='utf8') as output:
         json.dump(manifest, output, indent=2)
     return manifest
