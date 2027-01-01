@@ -25,6 +25,13 @@ if ($signBuild) {
         throw "Provide a certificate thumbprint and your issuer's RFC 3161 timestamp URL."
     }
     $null = Get-Command $SignTool -CommandType Application
+    $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SigningThumbprint"
+    $now = Get-Date
+    if (-not $certificate.HasPrivateKey -or $now -lt $certificate.NotBefore -or
+        $now -ge $certificate.NotAfter -or
+        '1.3.6.1.5.5.7.3.3' -notin @($certificate.Extensions['2.5.29.37'].EnhancedKeyUsages | ForEach-Object { $_.Value })) {
+        throw "Select a current code-signing certificate with an accessible private key."
+    }
 }
 
 function Set-ServerByteSignature([string]$Path) {
@@ -33,7 +40,8 @@ function Set-ServerByteSignature([string]$Path) {
     & $SignTool verify /pa /tw $Path
     if ($LASTEXITCODE -ne 0) { throw "Signature verification failed for $Path" }
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
-    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $SigningThumbprint) {
+    if ($signature.Status -ne 'Valid' -or $null -eq $signature.TimeStamperCertificate -or
+        $signature.SignerCertificate.Thumbprint -ne $SigningThumbprint) {
         throw "Unexpected publisher or trust failure for $Path"
     }
 }

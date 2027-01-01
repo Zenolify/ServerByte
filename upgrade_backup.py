@@ -1,5 +1,6 @@
 """Private installed-app rollback snapshot. Call only with the monitor stopped."""
 from contextlib import closing
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ import tempfile
 from local_files import checked_directory, open_regular, outside_public, read_bounded, regular_stat
 
 _STORE = 'upgrade-backup'
+_VERIFICATION = 'restore-verification.json'
 _FILES = ('settings.json', 'browser-accounts.json', 'monitor.sqlite3')
 _SIDECARS = ('-wal', '-shm', '-journal')
 _SLOTS = ('a', 'b')
@@ -276,3 +278,93 @@ def complete(root):
         if record['phase'] != 'complete':
             _save(store, {**record, 'phase': 'complete'})
         _clean_slot(store, 'b' if record['slot'] == 'a' else 'a')
+
+
+def _verification_snapshot(store):
+    manifest = store / 'manifest.json'
+    try:
+        identity = regular_stat(manifest)
+    except FileNotFoundError:
+        return None
+    record = _manifest(store)
+    if record is None:
+        raise ValueError('Upgrade backup changed during verification')
+    if all(digest is None for digest in record['files'].values()):
+        raise ValueError('Upgrade backup contains no files to verify')
+    slot = checked_directory(store / record['slot'])
+    entries = [(manifest.name, identity)]
+    for filename in _FILES:
+        saved = slot / filename
+        try:
+            info = regular_stat(saved)
+        except FileNotFoundError:
+            info = None
+        if (info is None) != (record['files'][filename] is None):
+            raise ValueError('Upgrade backup files do not match the manifest')
+        entries.append((filename, info))
+    database = slot / _FILES[2]
+    if any(_exists(database.with_name(database.name + suffix)) for suffix in _SIDECARS):
+        raise ValueError('Upgrade backup contains unexpected SQLite sidecars')
+    # File identity and modification metadata keep status reads lightweight.
+    # Only an explicit restore check reads and verifies the file contents.
+    fingerprint = [
+        [name, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+        for name, info in entries if info is not None
+    ]
+    return slot, record, fingerprint
+
+
+def verification_status(root):
+    """Return locally cached verification status without reading snapshot contents."""
+    store = _store(root)
+    saved = None
+    try:
+        record = json.loads(read_bounded(store / _VERIFICATION, 8192))
+        recorded_at = datetime.fromisoformat(record['verified_at'])
+        if recorded_at.utcoffset() is not None:
+            saved = recorded_at
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        record = {}
+    try:
+        snapshot = _verification_snapshot(store)
+    except (OSError, ValueError, RecursionError):
+        snapshot = None
+    return {
+        'available': snapshot is not None,
+        'verified_at': saved,
+        'current': saved is not None and snapshot is not None and record.get('snapshot') == snapshot[2],
+    }
+
+
+def verify_restore(root):
+    """Replay the current upgrade snapshot into private temporary storage."""
+    store = _store(root)
+    snapshot = _verification_snapshot(store)
+    if snapshot is None:
+        raise ValueError('No upgrade backup is available')
+    slot, record, fingerprint = snapshot
+    with tempfile.TemporaryDirectory(dir=store, prefix='.restore-check-') as temporary:
+        destination = checked_directory(Path(temporary))
+        for filename, digest in record['files'].items():
+            if digest is None:
+                continue
+            restored = destination / filename
+            _copy(slot / filename, restored)
+            if _digest(restored) != digest:
+                raise ValueError('Restored file did not pass checksum verification')
+        database = destination / _FILES[2]
+        if record['files'][database.name] is not None:
+            try:
+                with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as connection:
+                    if connection.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+                        raise ValueError('Restored database did not pass its integrity check')
+            except sqlite3.Error as error:
+                raise ValueError('Restored database could not be checked') from error
+    latest = _verification_snapshot(store)
+    if latest is None or latest[1:] != (record, fingerprint):
+        raise ValueError('Upgrade backup changed during verification')
+    payload = json.dumps({
+        'verified_at': datetime.now(timezone.utc).isoformat(),
+        'snapshot': fingerprint,
+    }).encode('utf-8')
+    _replace(store / _VERIFICATION, lambda stream: stream.write(payload))

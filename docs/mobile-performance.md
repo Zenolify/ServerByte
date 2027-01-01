@@ -30,4 +30,18 @@ The default regression test uses temporary storage. Set SB_SOAK_SAMPLES=12000 be
 
 The Windows build uses the version in pyproject.toml. Update it once per release candidate. CI checks the installer filename and checksum, and writes build.json containing the exact checked-out revision, version, size and digest. A PR build can use the CI test revision. This workflow has read-only repository permissions. No tags, signing, publication or installation occur.
 
-For a wall-clock soak, run `python tests/soak_service.py 3600` from the source root with psutil available. This uses an ephemeral loopback listener and a temporary database, exercises three simultaneous read paths, measures resident memory after warm-up and checks worker counts and shutdown. It never registers a Windows service.
+## Wall-clock stability soak
+
+Run this from the source root in PowerShell. Keep Windows awake and leave the terminal open for the duration.
+
+```powershell
+py -3 tests/soak_service.py 30 --sample-interval 5
+py -3 tests/soak_service.py 86400 | Tee-Object -FilePath soak-24h.log
+py -3 tests/soak_service.py 259200 | Tee-Object -FilePath soak-72h.log
+```
+
+Run the 30-second smoke before starting a 24- or 72-hour run. The harness launches the boot monitor in a child process with a temporary SQLite database, fixed synthetic vitals, an ephemeral loopback listener and an empty service configuration. It leaves installed services and their data alone. Every two seconds it sends three concurrent reads for dashboard state, pet state and five-minute history. It validates the responses and keeps only aggregate counters and high-water marks in memory. Process sampling uses psutil when available and Windows PowerShell otherwise.
+
+The output reports requests, working-set memory (RSS), operating-system thread count, SQLite main-file bytes and combined WAL, shared-memory and rollback-journal bytes. By default it samples every minute and establishes the baseline after five minutes on long runs. A run passes when peak RSS growth after warm-up is at most 32 MiB, peak sampled threads are at most 24, and SQLite stays within 16 MiB for the main file and 8 MiB for sidecars. SQLite grows with expected history writes during this run. After a clean shutdown the harness checks database integrity, verifies that history writes kept progressing and removes the temporary directory.
+
+The final line records the result, elapsed time, peaks and persisted history row count. A failed check exits with a nonzero status and identifies the failure. Ctrl+C stops the fixture and cleans up its temporary directory. See `py -3 tests/soak_service.py --help` for timing and threshold overrides.

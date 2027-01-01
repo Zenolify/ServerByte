@@ -1,9 +1,11 @@
 """Local, interactive ServerByte setup. Importing this module never probes or writes."""
 import copy
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -21,7 +23,32 @@ ROOT = Path(__file__).resolve().parent
 LIMIT = 1024 * 1024
 TASK = 'ServerByte-setup.xml'
 RECEIPT = '.serverbyte-setup.sha256'
-DASHBOARD_URL = 'http://127.0.0.1:8000'
+DASHBOARD_ENDPOINT = ('127.0.0.1', 8000)
+DASHBOARD_URL = f'http://{DASHBOARD_ENDPOINT[0]}:{DASHBOARD_ENDPOINT[1]}'
+
+
+class SetupConfigError(ValueError):
+    """A fixed, user-facing instruction which contains no configuration values."""
+
+
+def dashboard_port_hint():
+    """Try the dashboard's one loopback bind and immediately release it."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            if os.name == 'nt':
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(DASHBOARD_ENDPOINT)
+    except OSError as error:
+        if error.errno == errno.EADDRINUSE or getattr(error, 'winerror', None) == 10048:
+            return ('Port 8000 is already in use. If ServerByte is running, open it from the tray. '
+                    'To launch with new settings, stop the existing copy first.')
+        if error.errno == errno.EACCES or getattr(error, 'winerror', None) == 10013:
+            return ('Port 8000 may be reserved or held exclusively by another app. '
+                    'Check for a running ServerByte copy, then ask your administrator about the port if needed.')
+        return 'Could not check port 8000. If launch fails, see the dashboard troubleshooting in docs/setup.md.'
+    return 'Dashboard port 8000 was available when checked.'
 
 
 def _unique(pairs):
@@ -116,24 +143,39 @@ class Plan:
             raise ValueError('Private files belong outside public')
         if (self.path.suffix.lower() != '.json' or self.path == self.data
                 or self.path.is_relative_to(self.data) and self.path.name.lower() in ('notes.json', 'mcp-health.json')):
-            raise ValueError('Choose a private JSON file')
-        self.original = _read(self.path)
+            raise SetupConfigError('Choose a private .json configuration file separate from the data files.')
+        try:
+            self.original = _read(self.path)
+        except ValueError:
+            raise SetupConfigError('The configuration exceeds 1 MiB. Review its size before retrying.') from None
         if self.original is None and setting('CONFIG') is not None:
-            raise ValueError('Explicit configuration missing')
+            raise SetupConfigError('The custom configuration is missing. Check SERVERBYTE_CONFIG or its legacy equivalent.')
+        if self.original is None:
+            try:
+                checked_directory(self.path.parent)
+            except OSError:
+                raise SetupConfigError('Create or choose a private local folder for the configuration before retrying.') from None
         try:
             self.base = (json.loads(self.original.decode('utf-8-sig'), object_pairs_hook=_unique)
                          if self.original is not None else {'services': {}})
-            self.preview([])
-        except (ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
-            raise ValueError('Review the configuration and required environment settings') from None
+        except json.JSONDecodeError as error:
+            raise SetupConfigError(f'Fix the JSON syntax at line {error.lineno}, column {error.colno}.') from None
+        except UnicodeDecodeError:
+            raise SetupConfigError('Save the configuration as UTF-8 and retry.') from None
+        except (ValueError, RecursionError):
+            raise SetupConfigError('Check the JSON for duplicate keys or unsupported nesting or values.') from None
+        self.preview([])
 
     def preview(self, labels):
-        cfg = copy.deepcopy(self.base)
+        try:
+            cfg = copy.deepcopy(self.base)
+        except RecursionError:
+            raise SetupConfigError('Reduce the nesting in the configuration and retry.') from None
         if not isinstance(cfg, dict):
-            raise ValueError('Invalid configuration')
+            raise SetupConfigError('The configuration must contain a JSON object.')
         services = cfg.get('services', {})
         if not isinstance(services, dict):
-            raise ValueError('Invalid services')
+            raise SetupConfigError('Use a JSON object for the services settings.')
         for label in labels:
             if label not in PRESETS:
                 raise ValueError('Unknown service')
@@ -141,11 +183,37 @@ class Plan:
             if any(existing.casefold() == label.casefold() for existing in services):
                 continue
             cfg.setdefault('services', {})[label] = dict(spec, policy='observe')
-        integrations.validate_config(cfg)
-        Access(cfg)
-        notifications.validate(cfg)
-        json.dumps(cfg, allow_nan=False)
+        for validate, hint in (
+            (integrations.validate_config, 'Check service, peer and monitoring settings in the configuration.'),
+            (Access, 'Check browser access settings and the required password environment variables.'),
+            (notifications.validate, 'Check notification settings and the required environment variables.'),
+        ):
+            try:
+                validate(cfg)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
+                raise SetupConfigError(hint) from None
+        try:
+            json.dumps(cfg, allow_nan=False)
+        except (ValueError, RecursionError):
+            raise SetupConfigError('Replace non-finite numbers or deeply nested values in the configuration.') from None
         return cfg
+
+    def launch_prerequisite_hint(self):
+        """Check launcher files without executing them or writing a probe file."""
+        if self.executable:
+            required = (self.executable,)
+            hint = 'The installed app is unavailable. Check the ServerByte installation.'
+        else:
+            required = (self.root / 'server.py', self.root / 'desktop.py')
+            hint = 'The portable app files are unavailable. Extract the complete ZIP into a local folder.'
+        try:
+            for path in required:
+                regular_stat(path)
+        except OSError:
+            return hint
+        if not self.executable and not Path(sys.executable).with_name('pythonw.exe').is_file():
+            return 'Desktop launch needs pythonw.exe. Check your Python installation or use Console after saving.'
+        return 'Launch files are present.'
 
     def _check_current(self):
         if outside_public(setting('CONFIG', self.root / 'home.json')) != self.path or _read(self.path) != self.original:
@@ -261,9 +329,11 @@ class Wizard:
         if not hasattr(self, 'plan'):
             try:
                 self.plan = Plan(self.root, executable=self.executable)
-            except (OSError, ValueError):
-                self.page('Check your settings', 'Cannot safely load setup. Check the private JSON file, data folder, '
-                          'access passwords and notification settings. No changes made.')
+            except (OSError, ValueError) as error:
+                hint = str(error) if isinstance(error, SetupConfigError) else (
+                    'Check that the configuration and data locations are private local paths and that the JSON file '
+                    'is readable. Check SERVERBYTE_CONFIG and SERVERBYTE_DATA_DIR if you use custom paths.')
+                self.page('Setup health check', hint)
                 buttons = [('Retry', self.show_choices)]
                 if not self.executable:
                     buttons.append(('Uninstall…', self.remove))
@@ -373,7 +443,15 @@ class Wizard:
                   else 'Local access has full controls. Use only on a trusted PC.'))
         if self.start.get():
             self.note('Create ServerByte-setup.xml. Startup stays off until you import it into Task Scheduler.')
+        self.health = self.ttk.Label(self.body, wraplength=self.window.winfo_fpixels('360p'), justify='left')
+        self.health.grid(sticky='w', pady=(0, 9))
+        self.refresh_health()
+        self.ttk.Button(self.body, text='Recheck setup health', command=self.refresh_health).grid(sticky='w')
         self.actions([('Save settings', self.save), ('Back', self.show_choices), ('Cancel', self.window.destroy)])
+
+    def refresh_health(self):
+        self.health.configure(text='Setup health check\n' + self.plan.launch_prerequisite_hint() + '\n' +
+                              dashboard_port_hint())
 
     def save(self):
         try:
@@ -469,7 +547,10 @@ class Wizard:
 if __name__ == '__main__':
     import tkinter
     os.chdir(ROOT)
-    app = tkinter.Tk()
+    try:
+        app = tkinter.Tk()
+    except tkinter.TclError:
+        raise SystemExit('ServerByte could not start Tcl/Tk. Check your Python installation and retry Setup.') from None
     app.iconphoto(True, tkinter.PhotoImage(file=str(ROOT / 'public' / 'serverbyte.png')))
     Wizard(app)
     app.mainloop()

@@ -124,6 +124,62 @@ class UpgradeBackupTests(unittest.TestCase):
         self.restore()
         self.assertEqual(backup.phase(self.root), 'restored')
 
+    def test_verification_replays_history_and_leaves_live_files_and_manifest_alone(self):
+        with closing(sqlite3.connect(self.history)) as connection:
+            connection.execute('CREATE TABLE history (value TEXT)')
+            connection.commit()
+        self.prepare()
+        backup.complete(self.root)
+        self.config.write_bytes(b'{"changed":true}')
+        store = self.root / 'upgrade-backup'
+        manifest = (store / 'manifest.json').read_bytes()
+        self.assertIsNone(backup.verification_status(self.root)['verified_at'])
+        with closing(sqlite3.connect(self.history)) as connection:
+            connection.execute('BEGIN EXCLUSIVE')
+            backup.verify_restore(self.root)
+            self.assertEqual(connection.execute('SELECT count(*) FROM history').fetchone(), (0,))
+        status = backup.verification_status(self.root)
+        self.assertTrue(status['current'])
+        self.assertIsNotNone(status['verified_at'])
+        self.assertEqual(self.config.read_bytes(), b'{"changed":true}')
+        self.assertEqual((store / 'manifest.json').read_bytes(), manifest)
+        self.assertEqual(list(store.glob('.restore-check-*')), [])
+
+        self.prepare('0.3.1', '0.3.2')
+        self.assertEqual(backup.verification_status(self.root), {**status, 'current': False})
+        backup.verify_restore(self.root)
+        self.assertTrue(backup.verification_status(self.root)['current'])
+
+    def test_failed_verification_preserves_last_success_and_cleans_temporary_files(self):
+        self.accounts.unlink()
+        self.prepare()
+        backup.complete(self.root)
+        backup.verify_restore(self.root)
+        status = backup.verification_status(self.root)
+        store = self.root / 'upgrade-backup'
+        (store / 'a' / 'settings.json').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            backup.verify_restore(self.root)
+        self.assertEqual(backup.verification_status(self.root), {**status, 'current': False})
+        self.assertFalse(self.accounts.exists())
+        self.assertEqual(list(store.glob('.restore-check-*')), [])
+
+    def test_verification_rejects_invalid_sqlite_even_when_checksum_matches(self):
+        with closing(sqlite3.connect(self.history)) as connection:
+            connection.execute('CREATE TABLE history (value TEXT)')
+            connection.commit()
+        self.prepare()
+        store = self.root / 'upgrade-backup'
+        saved = store / 'a' / 'monitor.sqlite3'
+        saved.write_bytes(b'invalid SQLite bytes')
+        manifest = backup._manifest(store)
+        manifest['files'][saved.name] = backup._digest(saved)
+        backup._save(store, manifest)
+        with self.assertRaisesRegex(ValueError, 'database could not be checked'):
+            backup.verify_restore(self.root)
+        self.assertIsNone(backup.verification_status(self.root)['verified_at'])
+        self.assertEqual(list(store.glob('.restore-check-*')), [])
+
     def test_rejects_redirected_sidecars_before_backup(self):
         target = self.root / 'outside'
         target.write_bytes(b'keep')
