@@ -588,7 +588,7 @@ class Station:
             else:
                 self.network = [None, None]
             self._network_at, self._network_previous = now, totals
-            self.network_insights.observe(time.time(), self.network)
+            self.network_insights.observe(int(time.time()), self.network)
             self._live.append((now, vitals['cpuPercent'], vitals['memoryPercent'],
                                vitals['diskPercent'], *self.network))
 

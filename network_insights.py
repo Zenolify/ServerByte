@@ -341,7 +341,7 @@ class NetworkInsights:
     def _record(self, history, sample):
         if sample is None:
             return
-        now = time.time()
+        now = int(time.time())
         with self._lock:
             if history and history[-1]['t'] > now:
                 history.clear()
@@ -403,7 +403,8 @@ class NetworkInsights:
         failures = sum(row['ok'] is False for row in samples)
         outages = []
         current = None
-        gap = self._interval + 2 * PROBE_TIMEOUT + 10
+        # Allow the full sequential cycle plus modest scheduler jitter.
+        gap = self._interval + 3 * PROBE_TIMEOUT + (SPEED_TIMEOUT if self._speed_url else 0) + 5
         for row in samples:
             if row['ok'] is False:
                 if current is None or row['t'] - current['lastFailureAt'] > gap:

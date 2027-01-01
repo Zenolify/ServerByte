@@ -5,7 +5,7 @@ The local administrator can see current advisories based on host utilization, se
 | Severity | Example evidence |
 | --- | --- |
 | Critical | CPU or RAM reaches 95% for at least one minute, or a service repeatedly fails its check. |
-| Warning | CPU or RAM stays above its baseline-derived threshold, a 90% utilization forecast is within 30 minutes, service latency stays elevated, repeated network probes fail, or distinct samples show thermal throttle evidence. |
+| Warning | CPU or RAM stays above its baseline-derived threshold, a 90% utilization forecast is within 30 minutes, service latency stays elevated, repeated network probes fail, or distinct readings over at least 30 seconds show thermal throttling or a CPU temperature of 90 °C or higher. The temperature threshold is advisory and CPU limits vary by model. |
 | Info | A 90% utilization forecast is within two hours, or aggregate network traffic remains above its recent baseline. |
 
 CPU and RAM use a 90% warning threshold during baseline collection. Once the baseline is ready, the warning threshold is the median plus the larger of 12 percentage points and three scaled median absolute deviations, limited to between 65% and 90%. Utilization and forecast advisories require a minute of supporting observations. Forecasts use recent utilization trends and should be interpreted in the context of workload changes.

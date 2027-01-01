@@ -110,9 +110,8 @@ def _read_history(station, services, lower, middle, end, gap, bucket, limits):
     # Keep only the preceding check per service and the fixed number of score buckets.
     host = iter(_rows(station, """
         SELECT t,cpu,ram,disk FROM samples
-        WHERE t >= ? AND t < ? AND cpu BETWEEN 0 AND 100
-            AND ram BETWEEN 0 AND 100 AND disk BETWEEN 0 AND 100 ORDER BY t
-        """, (lower, end)))
+        WHERE t >= ? AND t < ? ORDER BY t
+        """, (lower - gap, end)))
     checks = _rows(station, """
         SELECT t,name,ok FROM checks WHERE t BETWEEN ? AND ? ORDER BY t
         """, (lower - gap, end))
@@ -120,6 +119,8 @@ def _read_history(station, services, lower, middle, end, gap, bucket, limits):
     previous = {}
 
     def record_score(row, failed=0, count=0):
+        if row[0] < lower or any(type(v) not in (int, float) or not 0 <= v <= 100 for v in row[1:]):
+            return
         totals = scores.setdefault((row[0] - lower) // bucket, [0] * 5)
         for index, value in enumerate(_score(row, failed, count, limits)):
             totals[index] += value
@@ -132,16 +133,22 @@ def _read_history(station, services, lower, middle, end, gap, bucket, limits):
             if name in observed and observed[name] != ok:
                 ok = None
             observed[name] = ok
+        # A delayed cycle may still be continuous. A recorded cycle with
+        # no check for a service (including maintenance) breaks its run.
+        while row is not None and row[0] < tick:
+            previous.clear()
+            record_score(row)
+            row = next(host, None)
+        if row is not None and row[0] == tick:
+            for name in previous.keys() - observed.keys():
+                del previous[name]
         count = failed = 0
         for name, ok in observed.items():
             count += ok is not None
             failed += ok == 0
             _record_check(tick, name, ok, previous, services, lower, middle, end, gap)
-        while row is not None and row[0] <= tick:
-            if row[0] == tick:
-                record_score(row, failed, count)
-            else:
-                record_score(row)
+        while row is not None and row[0] == tick:
+            record_score(row, failed, count)
             row = next(host, None)
     while row is not None:
         record_score(row)
@@ -193,7 +200,7 @@ def summary(station, days):
         names = tuple(station.specs)
         limits = tuple(station.settings.get(key, default)
                        for key, default in zip(('cpu', 'ram', 'disk'), DEFAULT_LIMITS))
-        gap = int(1.5 * station.cfg.get('serviceIntervalSeconds', 15))
+        gap = max(45, int(1.5 * station.cfg.get('serviceIntervalSeconds', 15)))
         signature = (names, limits, gap)
         cache = getattr(station, '_health_report_cache', {})
         cached = cache.get(days)

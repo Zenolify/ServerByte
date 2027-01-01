@@ -72,6 +72,14 @@ class HealthReportTest(unittest.TestCase):
             result = summary(self.station, 1)
         self.assertEqual(result['current']['services']['App']['uptimeSeconds'], 599)
 
+    def test_slow_cycles_and_recorded_gaps_are_distinct(self):
+        start = self.end - 90
+        self.host(*[(start + t, None, 30, 50) for t in (0, 30, 45, 60)])
+        self.checks(*[(start + t, 'App', 1) for t in (0, 30, 60)])
+        app = summary(self.station, 1)['current']['services']['App']
+        self.assertEqual(app['uptimeSeconds'], 30)
+        self.assertEqual(app['unknownSeconds'], DAY - 30)
+
     def test_period_ranges_and_cache(self):
         for days, count in ((1, 24), (7, 7), (30, 30)):
             result = summary(self.station, days)

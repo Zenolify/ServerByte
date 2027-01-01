@@ -106,6 +106,17 @@ class NetworkInsightsTests(unittest.TestCase):
         self.assertIsNone(insights.snapshot(555)['dns']['latest'])
         self.assertEqual(insights.snapshot(87000)['dns']['history'], [])
 
+    def test_serial_speed_cycle_preserves_continuous_failures(self):
+        session = NetworkInsights({'networkInsights': {
+            'probesEnabled': True, 'dnsName': 'host.example', 'icmpEnabled': True,
+            'connectAddress': '192.0.2.1', 'connectPort': 443,
+            'speedTestEnabled': True, 'speedTestUrl': 'https://host.example/file'}}, '.')
+        for stamp in (10, 86, 210):
+            with patch('network_insights.time.time', return_value=stamp):
+                session._record(session._dns_history, {'ok': False, 'latencyMs': None})
+        rows = session.snapshot(210)['dns']['observedOutages']
+        self.assertEqual([row['lastFailureAt'] for row in rows], [86, 210])
+
     def test_worker_checks_only_explicit_targets_and_stops(self):
         insights = NetworkInsights({'networkInsights': {
             'probesEnabled': True, 'connectAddress': '::1', 'connectPort': 1234,
@@ -114,7 +125,7 @@ class NetworkInsightsTests(unittest.TestCase):
         with (patch.object(stop, 'wait', side_effect=lambda interval: stop.set()) as wait,
               patch('network_insights.socket.socket') as connect,
               patch('network_insights.socket.getaddrinfo', return_value=[object()]) as resolve,
-              patch('network_insights.time.time', return_value=100)):
+              patch('network_insights.time.time', return_value=100.75)):
             insights.run(stop)
         wait.assert_called_once_with(60)
         connect.return_value.__enter__.return_value.connect.assert_called_once_with(('::1', 1234))
