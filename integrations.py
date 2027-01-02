@@ -96,6 +96,12 @@ def validate_config(cfg):
                 if container in names or not CONTAINER_NAME.fullmatch(container):
                     raise ValueError('Container names must be valid and unique')
                 names.add(container)
+    for spec in cfg.get('services', {}).values():
+        if 'immichBackupCheck' in spec:
+            name = spec['immichBackupCheck']
+            if (spec.get('kind') != 'immich' or not isinstance(name, str)
+                    or cfg['services'].get(name, {}).get('kind') != 'kopia'):
+                raise ValueError('immichBackupCheck must link an Immich service to a configured Kopia check')
     from network_insights import validate_network_insights
     from service_intelligence import validate_service_dependencies
     validate_network_insights(cfg.get('networkInsights', {}))

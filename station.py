@@ -515,6 +515,8 @@ class Station:
                                       eligible=self.eligible(name, time.time(), True),
                                       incident=self.incidents.get(name, {}))
                 services[name]['kind'] = spec.get('kind', 'http')
+                if view == 'monitor' and 'immichBackupCheck' in spec:
+                    services[name]['immichBackupCheck'] = spec['immichBackupCheck']
                 if 'launchUrl' in spec:
                     services[name]['launchUrl'] = spec['launchUrl']
             data = dict(services=services, settings=self.settings, progress=self.progress,

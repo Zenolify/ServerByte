@@ -16,7 +16,8 @@ services = {
     'Media': dict(kind='jellyfin', activity={'streams': 0, 'transcoding': 0},
                   launchUrl='http://127.0.0.1:8096/'),
     'Media Backup': dict(kind='jellyfin', activity={'streams': 2}, launchUrl='javascript:alert(1)'),
-    'Photos': dict(kind='immich', activity={'photos': 4, 'videos': 3, 'storageBytes': 20_000}),
+    'Snapshots': dict(kind='kopia', activity={'lastBackup': now - 60, 'backupAgeSeconds': 60}),
+    'Photos': dict(kind='immich', immichBackupCheck='Snapshots', activity={'photos': 4, 'videos': 3, 'storageBytes': 20_000}),
     'Game': dict(kind='minecraft', activity={'playersOnline': 0, 'playersMax': 10, 'version': '1.21.4'}),
 }
 requests = []
@@ -93,6 +94,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(detail.locator('.application-snapshot')).to_contain_text('Waiting for a fresh check')
 
         apps.get_by_role('button', name='Immich').click()
+        expect(detail.locator('.application-facts')).to_contain_text('Snapshots · Online')
         expect(detail.get_by_text('Failed jobs', exact=True).locator('..').locator('dd')).to_have_text('Unavailable')
         graphs.scroll_into_view_if_needed()
         expect(graphs.get_by_role('img', name='Library storage over the last hour')).to_be_visible()

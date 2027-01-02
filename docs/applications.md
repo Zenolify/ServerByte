@@ -16,3 +16,7 @@ Check response graphs use existing successful probe times from the last hour. Fa
 Each page shows up to 30 of the latest recorded incident and recovery events within the configured retention window. The Docker page shows events associated with explicitly Docker-bound or Docker-dependent service checks. View incident and recovery events across other sources under **Diagnostics → Logs**.
 
 A service's configured `launchUrl` can add an **Open** shortcut. The Docker page lists shortcuts for the configured checks covered by its incident history. Use the same HTTPS or loopback HTTP launch URLs allowed on the Dashboard.
+
+## Immich backup readings
+
+If an existing Kopia check named `Photo snapshots` covers your Immich backup, add `"immichBackupCheck": "Photo snapshots"` to the Immich service object in your private configuration and restart. This uses the same read-only Kopia status export. The page reports the check result, last successful snapshot and observed age. A recent snapshot cannot confirm the contents of the backup or successful restoration. Unlinked accounts and missing readings show Unavailable.

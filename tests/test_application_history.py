@@ -30,6 +30,17 @@ class ApplicationHistoryTests(unittest.TestCase):
         self.station.db.execute('INSERT INTO events VALUES (?, ?, ?, ?)',
                                 (self.now - age, name, title, 'private diagnostics payload'))
 
+    def test_immich_requires_an_explicit_backup_binding(self):
+        from integrations import validate_config
+        service = dict(kind='immich', port=2283, immichBackupCheck='Snapshots')
+        config = {'services': {'Photos': service, 'Snapshots': dict(kind='kopia', file='photo.json',
+                                                                  maxAgeSeconds=3600)}}
+        validate_config(config)
+        for invalid in ('Photos', 'Deleted', {}, None):
+            service['immichBackupCheck'] = invalid
+            with self.assertRaises(ValueError):
+                validate_config(config)
+
     def test_service_filters_samples_and_incidents_by_exact_name(self):
         self.record_check(3650, 'Media', ms=19)
         self.record_check(70, 'Media')

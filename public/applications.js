@@ -63,9 +63,11 @@
   }
 
   function choose(label, field, values, selected) {
-    write(selectors, '<label>' + label + '<select data-application-choice="' + field + '">' +
+    const id = 'application-choice-' + field
+    write(selectors, '<label for="' + id + '">' + label + '</label><select id="' + id +
+      '" data-application-choice="' + field + '">' +
       values.map(value => '<option value="' + esc(value) + '">' + esc(value) + '</option>').join('') +
-      '</select></label>')
+      '</select>')
     selectors.querySelector('select').value = selected
   }
 
@@ -88,6 +90,11 @@
     const availability = intelligence?.reliability?.availabilityPercent
     const available = Number.isFinite(availability) ? pct(availability) : null
     const latency = intelligence ? intelligence.latency?.currentMs : current === 'ready' ? item.ms : null
+    const backupName = item.immichBackupCheck
+    const backup = latest.services[backupName]
+    const observed = backup?.kind === 'kopia' && !backup.maintenance && latest.lastCheck &&
+      Math.abs(Date.now()/1000 - latest.lastCheck) <= 90 && typeof backup.ok === 'boolean'
+    const backupData = observed ? backup.activity : null
     const details = {
       jellyfin: [
         ['Active streams', measure('streams')], ['Transcoding streams', measure('transcoding')],
@@ -96,6 +103,11 @@
       immich: [
         ['Photos', measure('photos')], ['Videos', measure('videos')], ['Total assets', measure('assets')],
         ['New assets since previous reading', measure('newAssets')], ['Library storage', measure('storageBytes', bytes)],
+        ['Backup check', observed ? backupName + ' · ' + backup.detail : null],
+        ['Last successful snapshot', Number.isFinite(backupData?.lastBackup)
+          ? eventTime.format(backupData.lastBackup * 1000) : null],
+        ['Snapshot age', Number.isFinite(backupData?.backupAgeSeconds)
+          ? age(backupData.backupAgeSeconds) : null],
         ['Active jobs', measure('activeJobs')], ['Failed jobs', measure('failedJobs')],
       ],
       minecraft: [
@@ -105,7 +117,7 @@
     }
     const notes = {
       jellyfin: 'Playback metrics require an optional Jellyfin API key. Bitrate is available when active transcodes report it.',
-      immich: 'Library metrics require an optional Immich API key. Job counts also require a working jobs endpoint.',
+      immich: 'Library metrics require an optional Immich API key. Job counts require a working jobs endpoint. Backup readings require a linked Kopia check.',
       minecraft: 'Player counts and version depend on the Java or Bedrock status response. A TCP check verifies reachability.',
     }
     const open = shortcut(item, 'Open ' + serviceName)
