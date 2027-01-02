@@ -517,6 +517,17 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             expect(first.locator('.incident-saved-note')).to_have_text('Checked <img src=x>')
             expect(first.locator('img')).to_have_count(0)
             page.click('header nav a[href="#dashboard"]')
+            page.click('#management summary')
+            for section, panel in [('services','services'), ('docker','docker'), ('domains','domains'),
+                                   ('security','access'), ('maintenance','maintenance')]:
+                page.click(f'#management [data-category="{section}"]')
+                expect(page.locator('#manage-' + panel)).to_be_visible()
+            for minutes, text in [('15','Paused for'), ('0','Alerts enabled')]:
+                page.select_option('#manage-maintenance select', minutes)
+                page.once('dialog', lambda dialog: dialog.accept())
+                page.locator('#manage-maintenance button', has_text='Apply pause').click()
+                expect(page.locator('#manage-maintenance strong')).to_contain_text(text)
+            page.click('#management summary')
             page.click('#portal-settings')
             page.click('[data-open-admin=accounts]')
             named_password = secrets.token_urlsafe(32)

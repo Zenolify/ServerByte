@@ -33,6 +33,12 @@ class HomeTests(unittest.TestCase):
     def inspected(self, status='exited'):
         return io.ContainerIdentity(CONTAINER_ID, '/player', status), 'summary'
 
+    def test_probe_suppression_is_not_a_maintenance_window(self):
+        self.s.sample(self.pet.vitals, {'TV': dict(ok=False, detail='TLS validation failed',
+                      maintenance=True, activity={}, ms=None)}, self.now)
+        self.sample(True, 1)
+        self.assertFalse(self.s.db.execute("SELECT 1 FROM events WHERE title LIKE 'Maintenance %'").fetchall())
+
     def test_native(self):
         self.assertIsNotNone(host_metrics.network())
         self.assertGreater(host_metrics.memory()[1], 0)

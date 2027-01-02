@@ -123,6 +123,8 @@ SSH forwarding appears local to ServerByte. Leave the admin password unset for v
 
 - **Observe** records incidents. **Approve** requires confirmation. **Auto** may start an explicitly bound, created or exited Docker container after three failures and a fresh check. A running container requires approval to restart.
 - Recovery permits two attempts per incident with a five-minute cooldown. Keep databases, storage and intentionally stopped services on observe. See [recovery limits](docs/monitoring.md#docker-recovery-and-resource-limits) before granting Docker access.
+- [Server management](docs/management.md) covers local Windows controls, maintenance windows, domain reminders, access permissions and desktop configuration history.
+- [Managed Docker](docs/managed-docker.md) gives local administrators an opt-in panel for container health, restart activity, local image drift, allowed actions and recent redacted logs.
 - Keep `home.json`, backups and `.data/` outside `public/`. Protect them with account permissions. Use environment variables for credentials and review diagnostic exports before sharing.
 - Upgrading from FrostByte? Keep your existing data folder. Update shortcuts that point to `Start-FrostByte.cmd` to use `Start-ServerByte.cmd`. Existing `FROSTBYTE_*` settings still work. Matching `SERVERBYTE_*` values take precedence.
 

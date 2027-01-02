@@ -1,5 +1,6 @@
 """Local monitor. Slow probes and outbound messages run outside the database lock."""
 from collections import deque
+import management_schedule
 import insights
 from resource_trends import ResourceTrends
 from network_insights import NetworkInsights
@@ -149,6 +150,14 @@ class Station:
         self._next_inventory = 0
         self._network_at = 0
         self._network_previous = None
+        from managed_services import ManagedServices
+        from managed_docker import ManagedDocker
+        self.managed_services = ManagedServices(self)
+        self.managed_docker = ManagedDocker(self)
+        self.alert_schedule = self.read('alert_schedule', {})
+        self.notifications.muted = self.push.muted = self.muted
+        self._active_windows = set()
+        self._domain_hour = None
         self._watch_until = 0
 
     @contextmanager
@@ -194,9 +203,14 @@ class Station:
             self.save('settings')
             return opts
 
+    def muted(self):
+        return management_schedule.quiet(self.alert_schedule, time.time())
+
     def event(self, name, title, detail='', alert=False):
         with self.lock:
             self.db.execute('INSERT INTO events VALUES (?,?,?,?)', (int(time.time()), name, title, detail))
+            if alert and self.muted():
+                return
             if alert and setting('DISCORD') and not self.outbox.full():
                 self.outbox.put_nowait(f'ServerByte · {name} · {title} {detail}')
             if alert:
@@ -341,9 +355,17 @@ class Station:
                 predicted = (drive or {}).get('failurePredicted')
                 if type(predicted) is bool:
                     evidence[letter + SMART_ALERT] = predicted
+            if self.cfg.get('domainExpiry') and self._domain_hour != now // 3600:
+                management_schedule.reminders(self, now)
             for name, item in readings.items():
-                if checks.scheduled(self.specs[name], now):
+                paused = checks.scheduled(self.specs[name], now)
+                if paused:
                     item = readings[name] = checks.paused()
+                if paused != (name in self._active_windows):
+                    result = 'Maintenance started' if paused else 'Maintenance ended'
+                    if not paused and not item.get('maintenance') and item.get('ok') is not None:
+                        result += ' · check passed' if item['ok'] else ' · check failed'
+                    self.event(name, result)
                 if name in self.scheduled and item.get('ok') is True and not item.get('maintenance'):
                     self.last_healthy[name] = now
                 elif name in self.scheduled and not item.get('maintenance'):
@@ -429,6 +451,8 @@ class Station:
                                                    self.services, self.incidents)
                 except (AttributeError, TypeError, ValueError):
                     pass  # Keep monitoring while a previous cache expires.
+        self._active_windows = {name for name in readings if checks.scheduled(self.specs[name], now)}
+        self._domain_hour = now // 3600
         # Optional analysis runs only after committing the monitoring transaction.
         with self.lock:
             try:
@@ -636,7 +660,22 @@ class Station:
         wait(self.children)
         self.db.close()
 
+    def _service_scheduler(self):
+        while not self.pet.stop.is_set():
+            try:
+                self.managed_services.tick(int(time.time()))
+            except (ValueError, RuntimeError, OSError, sqlite3.Error):
+                try:
+                    with self._transaction():
+                        self.event('Windows service management', 'Service check failed')
+                except sqlite3.Error:
+                    return
+            if self.pet.stop.wait(10):
+                return
+
     def background(self):
+        if self.cfg.get('managedServices'):
+            self._spawn(self._service_scheduler)
         if self.push.enabled:
             self._spawn(self.push.run, (self.pet.stop,))
         if 'watchdog' in self.notifications.channels:
@@ -657,7 +696,8 @@ class Station:
                     message = self.outbox.get(timeout=60 if self.daily else 3)
                     if message is None:
                         return
-                    io.notify(message)
+                    if not self.muted():
+                        io.notify(message)
                 except queue.Empty:
                     continue
                 except Exception:

@@ -30,6 +30,9 @@
 <script defer src="/topology.js"></script>
 <link rel="stylesheet" href="/display.css">
 <script defer src="/display.js"></script>
+<link rel="stylesheet" href="/management.css">
+<script defer src="/services4.js"></script><script defer src="/docker4.js"></script>
+<script defer src="/access4.js"></script><script defer src="/management.js"></script>
 <script defer src="/app.js"></script><script defer src="/mobile.js"></script>
 </head>
 <body>
@@ -82,6 +85,13 @@
 <article data-widget="peers" data-wide="true" data-admin hidden><div class="line"><h2>Multi-server overview</h2><a href="#monitor">Open monitor →</a></div><div id="dashboard-peers" class="peer-grid"></div><p id="dashboard-no-peers" hidden>No other servers configured.</p></article>
 <article data-widget="note" data-wide="false" hidden><h2>Personal note</h2><p id="dashboard-note"></p></article>
 </div>
+<details id="management" data-admin hidden>
+<summary>Server management</summary>
+<nav aria-label="Management sections"></nav><p role="status"></p>
+<div id="manage-services" hidden></div><div id="manage-docker" hidden></div>
+<div id="manage-maintenance" hidden></div><div id="manage-domains" hidden></div>
+<div id="manage-access" hidden></div>
+</details>
 <section id="admin-tools" data-admin hidden></section>
 <div id="insights3" hidden></div>
 <details id="remote-access" data-admin hidden></details>

@@ -27,7 +27,7 @@ def validate(spec):
         if not 1 <= (urlsplit(link).port or 443) <= 65535:
             raise ValueError('Invalid launch link port')
     if kind == 'cloudflared' and (spec.get('policy','observe') != 'observe' or
-            set(spec) - {'port','kind','policy','maintenance','dockerDependent'}):
+            set(spec) - {'port','kind','policy','maintenance','maintenanceDays','dockerDependent'}):
         raise ValueError('Use the local cloudflared readiness port only')
     if kind == 'minecraft':
         if spec.get('edition', 'unknown') not in ('java', 'bedrock', 'unknown'):
@@ -39,7 +39,7 @@ def validate(spec):
     if type(spec.get('dockerDependent', False)) is not bool:
         raise ValueError('dockerDependent must be a boolean')
     if kind in ('kopia', 'syncthing'):
-        allowed = {'kind', 'policy', 'maintenance', 'dockerDependent'}
+        allowed = {'kind', 'policy', 'maintenance', 'maintenanceDays', 'dockerDependent'}
         allowed.update(('file', 'maxAgeSeconds') if kind == 'kopia' else ('port', 'device', 'folder'))
         if spec.keys() - allowed or spec.get('policy', 'observe') != 'observe':
             raise ValueError('Backup and sync checks are observe-only with fixed inputs')
@@ -67,6 +67,12 @@ def validate(spec):
         path = spec.get('path', '/')
         if not isinstance(path, str) or not re.fullmatch(r'/(?!/)[!-~]*', path) or '\\' in path or '#' in path:
             raise ValueError('Expected a local HTTP path beginning with /')
+    if 'maintenanceDays' in spec:
+        days = spec['maintenanceDays']
+        if ('maintenance' not in spec or not isinstance(days, list) or not 1 <= len(days) <= 7
+                or not all(type(day) is int and 0 <= day <= 6 for day in days)
+                or len(days) != len(set(days))):
+            raise ValueError('Choose distinct start weekdays from Monday (0) to Sunday (6)')
     if 'maintenance' in spec:
         window = spec['maintenance']
         stamp = r'(?:[01][0-9]|2[0-3]):[0-5][0-9]'
@@ -79,7 +85,11 @@ def scheduled(spec, now):
     if 'maintenance' not in spec:
         return False
     start, end = spec['maintenance'].split('-')
-    local = time.strftime('%H:%M', time.localtime(now))
+    stamp = time.localtime(now)
+    local = time.strftime('%H:%M', stamp)
+    day = (stamp.tm_wday - int(start > end and local < end)) % 7
+    if 'maintenanceDays' in spec and day not in spec['maintenanceDays']:
+        return False
     return start <= local < end if start < end else local >= start or local < end
 
 

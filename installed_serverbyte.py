@@ -66,7 +66,8 @@ def main():
         return 0
     try:
         root = state_directory(os.environ.get('LOCALAPPDATA', ''))
-        config, data = defaults(root)
+        if not options.setup:
+            config, data = defaults(root)
     except (OSError, ValueError):
         window = tk.Tk()
         window.withdraw()
@@ -78,10 +79,14 @@ def main():
         return 1
     try:
         pending = upgrade_backup.pending(root)
-        if options.setup and pending:
-            messagebox.showwarning(TITLE, 'Start ServerByte normally to finish the pending upgrade before Setup.')
-            return 1
-        if pending or not options.setup and (setting('CONFIG') is not None or config.exists()):
+        if options.setup:
+            if pending:
+                messagebox.showwarning(TITLE, 'Start ServerByte normally to finish the pending upgrade before Setup.')
+                return 1
+            # Setup diagnoses private path errors itself, including on an existing installation.
+            setup(root, Path(sys.executable))
+            return 0
+        if pending or setting('CONFIG') is not None or config.exists():
             with single_instance('ServerByte-Installed-v1'):
                 return run_monitor(options, root, config, data)
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -89,8 +94,8 @@ def main():
                              'Close other instances, check free space and keep the private backup. '
                              'Retry from Start as the same user.')
         return 1
-    if options.setup or setting('CONFIG') is None and not config.exists():
-        if options.tray and not options.setup:
+    if setting('CONFIG') is None and not config.exists():
+        if options.tray:
             return 0  # A first sign-in launch does not open a setup window.
         setup(root, Path(sys.executable))
         return 0

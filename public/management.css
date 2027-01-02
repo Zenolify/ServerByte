@@ -1,0 +1,16 @@
+#management { margin-block:1rem; padding:1rem; border:1px solid var(--line); border-radius:.85rem; overflow-wrap:anywhere }
+#management summary { cursor:pointer; font-weight:650; padding-block:.4rem }
+#management nav, .weekdays { display:flex; flex-wrap:wrap; gap:.5rem; margin-block:1rem; min-width:0 }
+#management nav { position:static; width:auto; background:transparent }
+#management button[aria-pressed=true] { outline:2px solid currentColor; outline-offset:2px }
+#management :is(button,input,select) { min-height:44px; max-width:100%; margin:.2rem; white-space:normal }
+#management label { display:block; margin-block:.5rem }
+#management pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:22rem; overflow:auto }
+#management h3 { margin-top:1.2rem }
+#management article { margin-block:.8rem; padding:1rem }
+#admin-tools .weekdays label { display:flex; align-items:center; gap:.25rem }
+#admin-tools .weekdays input { width:auto }
+@media(max-width:600px) {
+  #management nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+  #management nav button { width:auto; margin:.15rem }
+}

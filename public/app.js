@@ -501,6 +501,7 @@ async function refresh(){
     if(next.readOnly && state && !state.readOnly)renderShortcuts(Object.entries(next.services),true)
     document.body.dataset.access=next.readOnly?'viewer':'admin'
     dashboardStyle.setAccess(!next.readOnly, next.layoutScope)
+    window.management4?.setEnabled(!next.readOnly && view==="dashboard",next.layoutScope)
     window.serverByteAdminTools?.setEnabled(!next.readOnly)
     window.remoteAccess?.setEnabled(!next.readOnly)
     window.serverByteAccounts?.setEnabled(!next.readOnly, next.browserAccounts===true)
@@ -531,6 +532,7 @@ async function refresh(){
     failures=0
   }catch(error){
     if(id!==requestId)return
+    window.management4?.setEnabled(false)
     failures=Math.min(4,failures+1)
     $('live').textContent='Offline'
     $('live').className='tag bad'
