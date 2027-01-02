@@ -1,0 +1,129 @@
+#applications {
+  margin: 16px 0;
+}
+#applications[hidden],
+#application-page[hidden] {
+  display: none;
+}
+.application-nav,
+.application-heading,
+.application-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.application-nav {
+  margin-top: 12px;
+}
+.application-nav button[aria-pressed="true"] {
+  color: var(--blue);
+  background: var(--tint);
+  border-color: var(--blue);
+}
+#application-page {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.application-heading {
+  justify-content: space-between;
+}
+.application-heading p {
+  margin: 6px 0;
+}
+.application-selectors label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.application-selectors,
+.application-selectors select {
+  max-width: 100%;
+}
+.application-facts,
+.application-graphs {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+.application-facts > div,
+.application-graphs > section {
+  background: var(--tint);
+  border-radius: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+}
+.application-facts dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.application-facts dd {
+  font-weight: 600;
+  margin: 4px 0 0;
+}
+.application-graphs {
+  min-height: 90px;
+  margin: 14px 0;
+}
+.application-graphs:empty,
+.application-history:empty {
+  margin-bottom: 0;
+}
+.application-graphs:empty {
+  height: 1px;
+  min-height: 1px;
+}
+.application-graphs svg {
+  width: 100%;
+  display: block;
+  fill: var(--blue);
+}
+.application-chart-grid {
+  fill: none;
+  stroke: var(--line);
+}
+.application-chart-line {
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 2;
+}
+.application-graphs .axis,
+.application-history li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.application-history ol {
+  padding: 0;
+  margin: 0;
+}
+.application-history li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.application-history time {
+  font-size: 13px;
+  color: var(--muted);
+}
+.application-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.application-table table {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+}
+.application-table caption {
+  text-align: left;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.application-table :is(td, th) {
+  border-bottom: 1px solid var(--line);
+  padding: 8px;
+}

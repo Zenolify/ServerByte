@@ -22,6 +22,14 @@
 <script defer src="/accounts.js"></script><script defer src="/insights3.js"></script>
 <link rel="stylesheet" href="/intelligence.css">
 <script defer src="/intelligence.js"></script>
+<link rel="stylesheet" href="/applications.css">
+<script defer src="/applications.js"></script>
+<link rel="stylesheet" href="/incidents.css">
+<script defer src="/incidents.js"></script>
+<link rel="stylesheet" href="/topology.css">
+<script defer src="/topology.js"></script>
+<link rel="stylesheet" href="/display.css">
+<script defer src="/display.js"></script>
 <script defer src="/app.js"></script><script defer src="/mobile.js"></script>
 </head>
 <body>
@@ -47,7 +55,7 @@
 <span id="viewer" class="tag" hidden>Read-only</span>
 <div id="warning" role="alert" hidden></div>
 <section id="dashboard">
-<div class="line title dashboard-title"><img id="portal-mascot-art" src="/serverbyte.png" width="80" height="80" alt="" hidden><div><small>YOUR WORKSPACE</small><h1 id="server-name">Home server</h1><p id="server-description" hidden></p></div><div class="tools"><button id="layout" aria-haspopup="dialog">Edit layout</button></div></div>
+<div class="line title dashboard-title"><img id="portal-mascot-art" src="/serverbyte.png" width="80" height="80" alt="" hidden><div><small>YOUR WORKSPACE</small><h1 id="server-name">Home server</h1><p id="server-description" hidden></p></div><div class="tools"><button id="tv-open" aria-haspopup="dialog">TV mode</button><button id="layout" aria-haspopup="dialog">Edit layout</button></div></div>
 <section id="quick-access" aria-label="Pinned services" data-admin hidden>
 <h2>Shortcuts</h2><div id="quick-links"></div>
 </section>
@@ -102,7 +110,13 @@
 <section id="monitor" hidden>
 <div class="line title"><h1>Server health</h1><div id="period" class="tools"><button data-days="live">Live · 1 min</button><button data-days="5m">5 min</button><button data-days="15m">15 min</button><button data-days="1h">1 hour</button><button data-days="1" class="primary">24 hours</button><button data-days="7">7 days</button><button data-days="30">30 days</button></div></div>
 <p id="live-range" hidden>Last 60 seconds · Updates every 2 seconds. Gaps indicate missing samples. Service checks keep their usual schedule.</p>
+<div id="monitor-jumps" data-admin hidden role="group" aria-label="Monitor sections">
+<a href="#monitor/apps">Applications</a><a href="#monitor/map">Network map</a><a href="#monitor/incidents">Incidents</a>
+</div>
 <div class="pair" id="charts"></div>
+<div id="applications" data-admin hidden tabindex="-1"></div>
+<div id="topology" data-admin hidden tabindex="-1"></div>
+<div id="incident-timeline" data-admin hidden tabindex="-1"></div>
 <div id="intelligence" data-admin hidden>
 <article><h2>Health signals</h2><div id="signals"></div></article>
 <article id="health-report"><div class="line"><h2>Health report</h2>
@@ -192,6 +206,11 @@
 <p id="bookmark-error" role="alert" hidden></p><div id="bookmark-editor" class="portal-results"></div>
 </dialog>
 <dialog id="notification-panel" aria-labelledby="notification-title"><div class="line"><h2 id="notification-title">Notifications</h2><form method="dialog"><button>Close</button></form></div><label>Show alerts <select id="notice-filter"><option value="all">All alerts</option><option value="services">Services and certificates</option><option value="host">Host and monitoring</option></select></label><div id="notification-list"><p>Waiting for readings.</p></div></dialog>
+<dialog id="tv" aria-labelledby="tv-title">
+<div class="tv-head"><span>ServerByte</span><span id="tv-position"></span></div>
+<h2 id="tv-title"></h2><div id="tv-cards"></div>
+<div class="tv-actions"><button id="tv-prev">Previous</button><button id="tv-cycle" aria-pressed="false">Auto-rotate</button><button id="tv-next">Next</button><button id="tv-exit">Exit TV mode</button></div>
+</dialog>
 <dialog id="layout-panel" aria-labelledby="layout-title">
 <div class="line"><h2 id="layout-title">Edit dashboard</h2><form method="dialog"><button>Done</button></form></div>
 <p>Changes are saved in this browser.</p>
@@ -201,6 +220,11 @@
 <label><span id="layout-select-label">Layout</span><select id="layout-select"><option value="default">Default</option></select></label>
 <button type="button" id="delete-layout" disabled>Delete layout</button>
 </div>
+<section id="layout-sync" hidden aria-labelledby="layout-sync-title">
+<h3 id="layout-sync-title">Account layout</h3><p id="layout-sync-status" class="sub" role="status"></p>
+<div class="tools"><button id="save-account-layout" type="button">Save to account</button>
+<button id="load-account-layout" type="button">Load from account</button>
+<button id="refresh-account-layout" type="button" hidden>Check saved layout</button></div></section>
 <form id="create-layout-form" class="dashboard-profile-create">
 <label>Name<input id="layout-name" maxlength="40" required></label>
 <label>Preset<select id="layout-preset"><option value="normal">Normal</option><option value="compact">Compact</option></select></label>

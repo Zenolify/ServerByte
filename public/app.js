@@ -500,7 +500,7 @@ async function refresh(){
     if(id!==requestId)return
     if(next.readOnly && state && !state.readOnly)renderShortcuts(Object.entries(next.services),true)
     document.body.dataset.access=next.readOnly?'viewer':'admin'
-    dashboardStyle.setAccess(!next.readOnly)
+    dashboardStyle.setAccess(!next.readOnly, next.layoutScope)
     window.serverByteAdminTools?.setEnabled(!next.readOnly)
     window.remoteAccess?.setEnabled(!next.readOnly)
     window.serverByteAccounts?.setEnabled(!next.readOnly, next.browserAccounts===true)
@@ -519,6 +519,7 @@ async function refresh(){
     state=next
     serviceDetailsAvailable=true
     render()
+    updateDisplay(next, view)
     portal.setState(next, view)
     if(view==='diagnostics')renderDiagnostics(next, diagnostics)
     window.dispatchEvent(new Event('serverbyte:connected'))
@@ -576,9 +577,11 @@ function navigate(){
   })
   if(page==='diagnostics')showDiagnostics(tab)
   else if(previousPage==='diagnostics')leaveDiagnostics()
+  window.scrollTo(0,0)
+  if(page!=='monitor')clearMonitorExtensions()
+  if(page==='monitor' && previousPage===page)jumpToMonitorSection()
   if(page!==previousPage)syncView()
   else if(location.hash==='#settings' || !state)refresh()
-  window.scrollTo(0,0)
 }
 async function submit(path,body={}){
   if(document.body.dataset.access!=='admin')return

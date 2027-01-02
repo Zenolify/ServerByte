@@ -1,0 +1,34 @@
+#monitor-jumps {display:flex;flex-wrap:wrap;gap:.6rem;margin-bottom:1.1rem}
+#monitor-jumps a {display:flex;align-items:center;border:1px solid var(--line);border-radius:999px;padding:.65rem 1rem;color:inherit;background:var(--surface)}
+#monitor-jumps a:hover {background:var(--tint)}
+#applications,#topology,#incident-timeline {scroll-margin-top:calc(var(--top,70px) + 1rem)}
+body :is(a,button,input,textarea,select,summary,[tabindex]):focus-visible {outline:3px solid var(--blue);outline-offset:3px}
+#tv[open] {position:fixed;inset:0;display:flex;flex-direction:column;justify-content:space-between;width:100%;height:100dvh;max-width:none;max-height:none;border:none;border-radius:0;margin:0;background:#0b1424;color:#f1f6ff;padding:clamp(1rem,5vw,5rem);overflow:auto;gap:1.4rem}
+#tv .tv-head,#tv .tv-actions {display:flex;align-items:center;flex-wrap:wrap;gap:1rem}
+#tv .tv-head {justify-content:space-between;font-size:clamp(1rem,2vw,2rem);color:#a9c2ef}
+#tv h2 {font-size:clamp(2rem,5vw,6rem);overflow-wrap:anywhere}
+#tv-cards {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}
+#tv-cards div {padding:clamp(.8rem,2vw,3rem);background:#152640;border:1px solid #355074;border-radius:1rem;display:grid;gap:.6rem;overflow-wrap:anywhere}
+#tv-cards span {font-size:clamp(1.2rem,2.3vw,3rem)}
+#tv-cards strong {font-size:clamp(2rem,5.5vw,7rem);line-height:1.12;color:#96c5ff;font-variant-numeric:tabular-nums}
+#tv-cards [data-condition=alert] strong {color:#ffa6a6}
+#tv-cards [data-condition=healthy] strong {color:#71edc6}
+#tv-cards [data-condition=unknown] strong {color:#c6d2e7}
+#tv button {font-size:clamp(1rem,1.4vw,1.5rem);min-height:48px;color:#f1f6ff;background:#263e61}
+#tv button[aria-pressed=true] {background:#bae5ff;color:#0a1b38}
+#tv-exit {margin-left:auto}
+@media(max-width:650px){#tv-cards {grid-template-columns:1fr}#tv .tv-actions{gap:.4rem}#tv-exit{margin-left:0}}
+@media(max-width:1050px){
+  .dashboard-title,.dashboard-title .tools {flex-wrap:wrap}
+  #monitor-jumps a, #portal-navigation :is(a,button) {min-height:44px}
+}
+@media(min-width:801px) and (max-width:1100px){
+  body[data-portal-theme]:not(.portal-collapsed) {--rail:168px}
+  #portal-navigation :is(a,button) {padding-inline:8px}
+  .portal-topbar #command-button {width:auto}
+  #command-button kbd {display:none}
+  #monitor .pair {grid-template-columns:1fr}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after {animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+}

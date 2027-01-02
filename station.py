@@ -417,6 +417,8 @@ class Station:
             if now >= self._next_cleanup or now < self._next_cleanup - 3600:
                 for table in ('samples', 'checks', 'events', 'drive_history'):
                     self.db.execute('DELETE FROM ' + table + ' WHERE t < ?', (now - self.cfg.get('retentionDays', 30) * DAY,))
+                from incident_timeline import prune
+                prune(self.db, now - self.cfg.get('retentionDays', 30) * DAY)
                 self.db.execute('PRAGMA optimize')
                 self._next_cleanup = now + 3600
             self._history_cache.clear()
@@ -537,6 +539,8 @@ class Station:
                         services[name]['uptimeHistory'] = history
             if view in ('all', 'monitor'):
                 data.update(drives=self.drives, docker=self.docker, containers=self.containers, peers=self.peers)
+            if view == 'monitor':
+                data['dockerInventoryAt'] = self.inventory_at
             if view in ('all', 'developer'):
                 rows = self.db.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 80').fetchall()
                 data.update(events=rows, daily=self.daily, model=bool(self.model))

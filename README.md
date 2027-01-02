@@ -60,6 +60,12 @@ Live graphs refresh every two seconds while visible. The first minute can be spa
 
 History builds while ServerByte runs, even with the browser closed. Gaps in monitoring are excluded from availability. On Windows, allow two samples for [physical disk rates](docs/monitoring.md#read-windows-storage). Unavailable mappings stay blank. Temperature and drive failure prediction depend on hardware and are off by default.
 
+### Find your dashboard tools
+
+- Choose **Edit layout** to reorder, resize or hide widgets. A named local administrator can [save a layout to their account](docs/dashboard.md) and load it on another device.
+- Open **Monitor** as a local administrator and choose [Applications](docs/applications.md), [Network map](docs/display.md) or [Incidents](docs/incidents.md). Use **Search or jump to** to reach any of these sections.
+- On **Dashboard**, choose [TV mode](docs/display.md) for large readings and rotating service pages. On smaller screens, swipe across a clear area to change views or use the navigation buttons.
+
 ### Review health signals on the server
 
 Open **Monitor → Health signals** as a local administrator. Expand [Resources](docs/resource-trends.md), [Network](docs/network-insights.md) or [Service reliability](docs/service-intelligence.md). [Advisories](docs/intelligent-alerts.md) suggest checks without performing recovery. Internet checks, speed tests and optional sensor collection start disabled.

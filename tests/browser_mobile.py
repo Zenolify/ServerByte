@@ -31,6 +31,13 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             page.wait_for_timeout(100)
         assert page.evaluate('!!navigator.serviceWorker.controller')
         assert page.evaluate('caches.keys()') == []
+        page.evaluate('''() => {
+          const main = document.querySelector('main')
+          const point = x => new Touch({identifier: 1, target: main, clientX: x, clientY: 125})
+          main.dispatchEvent(new TouchEvent('touchstart', {touches:[point(280)]}))
+          main.dispatchEvent(new TouchEvent('touchend', {changedTouches:[point(90)]}))
+        }''')
+        expect(page.locator('#monitor')).to_be_visible()
         for width in (320,375,414,768):
             page.set_viewport_size({'width':width,'height':812})
             for view in ('dashboard','pet','monitor','diagnostics'):

@@ -16,6 +16,14 @@ LIMIT = 64
 MAX_BYTES = 65536
 
 
+def layout_scope(record):
+    # Existing accounts already have a unique random salt. Keep its derived scope
+    # on the first account edit so a password rotation preserves saved layouts.
+    if "layoutScope" in record:
+        return record["layoutScope"]
+    return hashlib.sha256(b"serverbyte dashboard layout:" + bytes.fromhex(record["salt"])).hexdigest()
+
+
 def password_hash(password, salt):
     return hashlib.scrypt(password.encode('utf-8'), salt=salt, n=32768, r=8, p=1,
                           maxmem=64 * 1024 * 1024, dklen=32)
@@ -73,6 +81,7 @@ class Accounts:
             if not isinstance(password, str):
                 raise ValueError('Enter a password')
             row = {**(old or {}), 'role': role}
+            row['layoutScope'] = layout_scope(old) if old else secrets.token_hex(32)
             if password or old is None:
                 if not re.fullmatch(r'[a-zA-Z0-9_-]{32,128}', password):
                     raise ValueError('Use a random 32–128 character URL-safe password')

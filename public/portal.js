@@ -25,6 +25,8 @@ function initPortal() {
   const settingsPanel = $('portal-settings-panel'), bookmarks = $('bookmarks-panel')
   const routes = [
     ['Dashboard', '#dashboard'], ['Monitor', '#monitor'], ['Companion', '#pet'],
+    ['Applications', '#monitor/apps', true], ['Network map', '#monitor/map', true],
+    ['Incident timeline', '#monitor/incidents', true],
     ['Diagnostics', '#diagnostics', true],
   ]
   function save() {

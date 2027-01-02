@@ -348,6 +348,10 @@ class Handler(SimpleHTTPRequestHandler):
                                      or path not in ('/', '/index.html', '/app.js', '/style.css',
                                                      '/dashboard.js', '/dashboard.css', '/admin-tools.js', '/admin-tools.css',
                                                      '/reports.js', '/accounts.js', '/accounts.css', '/portal.js', '/portal.css',
+                                                     '/applications.js', '/applications.css',
+                                                     '/incidents.js', '/incidents.css',
+                                                     '/topology.js', '/topology.css',
+                                                     '/display.js', '/display.css',
                                                      '/intelligence.js', '/intelligence.css', '/insights3.js', '/insights3.css', '/route-save.js',
                                                      '/remote-access.js', '/remote-access.css', '/manifest.webmanifest', '/sw.js', '/mobile.js', '/mobile.css',
                                                      '/companion.html', '/companion.js', '/companion.css',
@@ -435,6 +439,12 @@ class Handler(SimpleHTTPRequestHandler):
             result = {key: value for key, value in result.items() if key != 'driveHistory'}
         self.send_json(result)
 
+    def incident_sources(self):
+        with self.pet.lock:
+            events = list(self.pet.events)
+        return dict(worker_events=events,
+                    security_events=self.access.activity.snapshot() if self.access.sessions else ())
+
     def do_GET(self):
         path = urlsplit(self.path).path
         if path == '/api/boot-host':
@@ -444,6 +454,26 @@ class Handler(SimpleHTTPRequestHandler):
             vitals = self.pet.boot_snapshot()
             self.send_json({key: vitals[key] for key in (
                 'hostFresh', 'sampleAt', 'cpuPercent', 'memoryPercent', 'memoryTotal', 'uptimeSeconds', 'uptimeSource')})
+        elif path == '/api/dashboard-layout':
+            import dashboard_layouts
+            return dashboard_layouts.handle(self)
+        elif path == '/api/incidents':
+            import incident_timeline
+            try:
+                result = incident_timeline.snapshot(self.pet.station, **self.incident_sources())
+            except sqlite3.Error:
+                return self.send_json({'error': 'Incident history unavailable.'}, 503)
+            return self.send_json(result)
+        elif path == '/api/application-history':
+            from application_history import history
+            try:
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=2)
+                result = history(self.pet.station, query)
+            except ValueError:
+                return self.send_json({'error': 'Select a configured application.'}, 400)
+            except sqlite3.Error:
+                return self.send_json({'error': 'History unavailable.'}, 503)
+            return self.send_json(result)
         elif path == '/api/accounts':
             return self.account_request()
         elif path == '/api/admin-tools':
@@ -490,6 +520,8 @@ class Handler(SimpleHTTPRequestHandler):
                 else:
                     state.update(self.pet.station.snapshot(view))
                 if view == 'monitor':
+                    state['proxyDomains'] = {name: spec['domain'] for name, spec in self.pet.station.specs.items()
+                                             if spec.get('kind') == 'caddy' and spec.get('domain')}
                     state['intelligence'] = self.pet.station.intelligence()
                 if view in ('monitor', 'developer'):
                     state['localHardware'] = self.pet.station.insights.snapshot()
@@ -504,6 +536,8 @@ class Handler(SimpleHTTPRequestHandler):
                 state["role"] = self.role
                 if self.access.accounts and not self.viewer and not self.private:
                     state["browserAccounts"] = True
+                    import dashboard_layouts
+                    state['layoutScope'] = dashboard_layouts.session_scope(self)
                 if not self.viewer and view == "developer":
                     state["securityEvents"] = self.access.activity.snapshot()
             self.send_json(state)
@@ -549,6 +583,18 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == '/api/dashboard-layout':
+            import dashboard_layouts
+            return dashboard_layouts.handle(self)
+        if path == '/api/incidents':
+            import incident_timeline
+            try:
+                result = incident_timeline.annotate(self.pet.station, self.json_object(), **self.incident_sources())
+            except (ValueError, RecursionError):
+                return self.send_json({'error': 'Check the incident and annotation.'}, 400)
+            except sqlite3.Error:
+                return self.send_json({'error': 'Incident annotations unavailable.'}, 503)
+            return self.send_json(result)
         if path == '/api/remote-access':
             tools = getattr(self.server, 'admin_tools', None)
             if self.private or self.viewer or self.service_mode or tools is None:

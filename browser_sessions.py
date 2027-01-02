@@ -24,17 +24,18 @@ class Sessions:
             self.records[host, token] = (now + self.lifetime, role, identity)
             return token
 
-    def lookup(self, host, token, *, revoke=False):
+    def lookup(self, host, token, *, revoke=False, with_identity=False):
         with self.lock:
             record = self.records.get((host, token))
             if record is None:
                 return None
-            expires, role, _ = record
+            expires, role, identity = record
             expired = expires <= monotonic()
             if revoke or expired:
                 del self.records[host, token]
-            return None if expired else role
-
+            if expired:
+                return None
+            return (role, identity) if with_identity else role
 
     def revoke_identity(self, identity):
         with self.lock:
