@@ -20,6 +20,10 @@ ServerByte shows CPU, memory, disk space and service health on a private dashboa
 
 **Make a desktop shortcut** for the ZIP version by right-clicking `Start-ServerByte.cmd` and choosing **Send to → Desktop (create shortcut)**. On Windows 11, choose **Show more options** first. Keep the extracted folder in place.
 
+**Need help?** Open **Troubleshoot…** in [ServerByte Setup](docs/setup.md) to check configuration and launch problems. For damaged program files, rerun the trusted same-version [Windows installer](docs/windows5.md) and choose **Repair program files**.
+
+**Moving settings or keeping daily copies?** Open [Configuration backups](docs/configuration.md) in the desktop app. Daily backups are off by default.
+
 ## Five-minute Windows quickstart
 
 **Windows installer** — [Check GitHub Releases](https://github.com/Zenolify/ServerByte/releases) for a published installer. If none is listed, use the portable ZIP below. Unsigned Actions builds are for isolated testing. [Installer checks and signing](docs/release-validation.md)
