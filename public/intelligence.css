@@ -1,0 +1,13 @@
+#intelligence { display:grid; gap:1rem; min-width:0; overflow-wrap:anywhere }
+#intelligence[hidden], #report-export[hidden] { display:none }
+#signals details { padding:.75rem 0; border-top:1px solid #8395a544 }
+#signals summary { cursor:pointer; font-weight:650 }
+#signals strong { display:block }
+#intelligence p { line-height:1.55; margin:.6rem 0 }
+#intelligence .tools { flex-wrap:wrap }
+@media print {
+  body:has(#report-export:not([hidden])) > :not(main),
+  body:has(#report-export:not([hidden])) :is(main,#monitor,#intelligence) > :not(:has(#health-report),#health-report),
+  #health-report .tools { display:none !important }
+  #health-report { color:black; background:white; box-shadow:none }
+}

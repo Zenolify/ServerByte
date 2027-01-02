@@ -35,3 +35,40 @@ Begin by testing on `http://127.0.0.1:8000`. Use a dedicated private HTTPS name 
 ## Windows fixture verification
 
 In an isolated checkout run `py -3.12 -m unittest discover -s tests -p test_browser_security.py -v`. For a manual check, point `SERVERBYTE_CONFIG` and `SERVERBYTE_DATA_DIR` at temporary fixtures with empty services, then run the guided launcher on port 0. Use its printed URL and disposable account credentials. Verify the code is required, only admin sees security activity, closing the launcher clears sessions, and a still-current code cannot be reused after restart with the same data folder. Real Windows and Cloudflare routing need separate verification.
+
+## Manage sessions, push subscriptions and permissions
+
+On the server, sign in as the bootstrap administrator configured by
+`SERVERBYTE_ADMIN_PASSWORD`. Open **Management → Access and devices**.
+A browser session entry shows the sign-in time, browser family, account and
+whether the browser signed in through the local dashboard or the private
+hostname. Revoking a session signs that browser out on its next request.
+Use **Sign out** for the current browser. Browser sessions expire after 30 minutes
+and are cleared when the monitor restarts.
+
+Revoking a push subscription stops future server sends for that registration.
+A send already under way may finish. To receive notifications on that browser
+again, disable and re-enable notifications in its dashboard. Subscriptions
+created before this view was added appear without a registration date.
+
+| Local sign-in | New management permissions |
+| --- | --- |
+| Bootstrap administrator with browser sign-in | All categories |
+| Bootstrap administrator with HTTP Basic sign-in | Maintenance, domains and access controls |
+| Named administrator | Maintenance and domains until the bootstrap administrator saves an explicit set of permissions |
+| Viewer or operator | View-only under the existing role rules |
+
+Windows service and Docker actions require browser sign-in, plus the configured
+action allowlist and confirmation. Access controls and account changes require
+the bootstrap account. Named administrators require a Docker grant for legacy recovery. Broad
+settings, remote access and backup changes require the bootstrap account when login is enabled. The private hostname remains viewer-only.
+
+**Suspend named-admin management** revokes current named administrator browser
+sessions and restricts management actions to the bootstrap administrator.
+The setting survives monitor restarts. Use **Resume named-admin management**
+from a local bootstrap sign-in to restore each account's saved permissions.
+A private viewer session remains valid during suspension. Access history keeps
+the latest 64 management access changes. The private `management-access.json`
+file in the data directory stores the policy and history separately from monitor
+database restores. Keep the file with the installation when moving it to a new
+server.

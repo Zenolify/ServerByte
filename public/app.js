@@ -500,11 +500,13 @@ async function refresh(){
     if(id!==requestId)return
     if(next.readOnly && state && !state.readOnly)renderShortcuts(Object.entries(next.services),true)
     document.body.dataset.access=next.readOnly?'viewer':'admin'
-    dashboardStyle.setAccess(!next.readOnly)
+    dashboardStyle.setAccess(!next.readOnly, next.layoutScope)
+    window.management4?.setEnabled(!next.readOnly && view==="dashboard",next.layoutScope)
     window.serverByteAdminTools?.setEnabled(!next.readOnly)
     window.remoteAccess?.setEnabled(!next.readOnly)
     window.serverByteAccounts?.setEnabled(!next.readOnly, next.browserAccounts===true)
     window.reportAccess?.(!next.readOnly?'admin':next.role==='operator'?'operator':null)
+    window.renderIntelligence(next.intelligence)
     $('logout').hidden=!next.browserLogin
     $('viewer').hidden=!next.readOnly
     $('viewer').textContent=next.role==='operator'?'Operator · Read-only':'Read-only'
@@ -518,6 +520,7 @@ async function refresh(){
     state=next
     serviceDetailsAvailable=true
     render()
+    updateDisplay(next, view)
     portal.setState(next, view)
     if(view==='diagnostics')renderDiagnostics(next, diagnostics)
     window.dispatchEvent(new Event('serverbyte:connected'))
@@ -529,6 +532,7 @@ async function refresh(){
     failures=0
   }catch(error){
     if(id!==requestId)return
+    window.management4?.setEnabled(false)
     failures=Math.min(4,failures+1)
     $('live').textContent='Offline'
     $('live').className='tag bad'
@@ -575,9 +579,11 @@ function navigate(){
   })
   if(page==='diagnostics')showDiagnostics(tab)
   else if(previousPage==='diagnostics')leaveDiagnostics()
+  window.scrollTo(0,0)
+  if(page!=='monitor')clearMonitorExtensions()
+  if(page==='monitor' && previousPage===page)jumpToMonitorSection()
   if(page!==previousPage)syncView()
   else if(location.hash==='#settings' || !state)refresh()
-  window.scrollTo(0,0)
 }
 async function submit(path,body={}){
   if(document.body.dataset.access!=='admin')return

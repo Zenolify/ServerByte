@@ -17,6 +17,7 @@ from local_files import checked_directory, outside_public, read_bounded, regular
 from server import Access
 from settings_env import setting
 from setup_detection import PRESETS, detect
+from setup_troubleshooting import TroubleshootingWizard
 import windows_startup
 
 ROOT = Path(__file__).resolve().parent
@@ -132,6 +133,28 @@ def remove_setup(root):
     return True
 
 
+def config_hint(error):
+    if isinstance(error, SetupConfigError):
+        return str(error)
+    return ('Check that the configuration and data locations are private local paths and that the JSON file '
+            'is readable. Check SERVERBYTE_CONFIG and SERVERBYTE_DATA_DIR if you use custom paths.')
+
+
+def launch_prerequisite_hint(root, executable):
+    """Check launcher files without executing them or writing a probe file."""
+    required = (executable,) if executable else (root / 'server.py', root / 'desktop.py')
+    try:
+        for path in required:
+            regular_stat(path)
+    except OSError:
+        if executable:
+            return 'The installed app is unavailable. Check the ServerByte installation.'
+        return 'The portable app files are unavailable. Extract the complete ZIP into a local folder.'
+    if not executable and not Path(sys.executable).with_name('pythonw.exe').is_file():
+        return 'Desktop launch needs pythonw.exe. Check your Python installation or use Console after saving.'
+    return 'Launch files are present.'
+
+
 class Plan:
     def __init__(self, root, *, executable=None):
         self.root = checked_directory(root)
@@ -199,21 +222,7 @@ class Plan:
         return cfg
 
     def launch_prerequisite_hint(self):
-        """Check launcher files without executing them or writing a probe file."""
-        if self.executable:
-            required = (self.executable,)
-            hint = 'The installed app is unavailable. Check the ServerByte installation.'
-        else:
-            required = (self.root / 'server.py', self.root / 'desktop.py')
-            hint = 'The portable app files are unavailable. Extract the complete ZIP into a local folder.'
-        try:
-            for path in required:
-                regular_stat(path)
-        except OSError:
-            return hint
-        if not self.executable and not Path(sys.executable).with_name('pythonw.exe').is_file():
-            return 'Desktop launch needs pythonw.exe. Check your Python installation or use Console after saving.'
-        return 'Launch files are present.'
+        return launch_prerequisite_hint(self.root, self.executable)
 
     def _check_current(self):
         if outside_public(setting('CONFIG', self.root / 'home.json')) != self.path or _read(self.path) != self.original:
@@ -330,11 +339,9 @@ class Wizard:
             try:
                 self.plan = Plan(self.root, executable=self.executable)
             except (OSError, ValueError) as error:
-                hint = str(error) if isinstance(error, SetupConfigError) else (
-                    'Check that the configuration and data locations are private local paths and that the JSON file '
-                    'is readable. Check SERVERBYTE_CONFIG and SERVERBYTE_DATA_DIR if you use custom paths.')
-                self.page('Setup health check', hint)
-                buttons = [('Retry', self.show_choices)]
+                self.page('Setup health check', config_hint(error))
+                buttons = [('Retry', self.show_choices),
+                           ('Troubleshoot…', lambda: self.troubleshoot('configuration'))]
                 if not self.executable:
                     buttons.append(('Uninstall…', self.remove))
                 self.actions(buttons + [('Close', self.window.destroy)])
@@ -367,7 +374,7 @@ class Wizard:
         self.refresh()
         self.note('An open port is a hint. Confirm the app before selecting it. Minecraft, HTTPS and Syncthing '
                   'presets only check TCP reachability.')
-        buttons = [('Review changes', self.review)]
+        buttons = [('Review changes', self.review), ('Troubleshoot…', self.troubleshoot)]
         if not self.executable:
             startup = ttk.Checkbutton(self.body, text='Prepare a tray app sign-in task for manual import',
                                       variable=self.start)
@@ -447,7 +454,8 @@ class Wizard:
         self.health.grid(sticky='w', pady=(0, 9))
         self.refresh_health()
         self.ttk.Button(self.body, text='Recheck setup health', command=self.refresh_health).grid(sticky='w')
-        self.actions([('Save settings', self.save), ('Back', self.show_choices), ('Cancel', self.window.destroy)])
+        self.actions([('Save settings', self.save), ('Troubleshoot…', self.troubleshoot),
+                      ('Back', self.show_choices), ('Cancel', self.window.destroy)])
 
     def refresh_health(self):
         self.health.configure(text='Setup health check\n' + self.plan.launch_prerequisite_hint() + '\n' +
@@ -497,10 +505,26 @@ class Wizard:
             else:
                 self.note('To enable sign-in startup, review ServerByte-setup.xml and use Task Scheduler → Import Task. '
                           'See docs/windows-startup.md before importing.')
-        buttons = [('Open desktop app', self.launch_desktop)]
+        buttons = [('Open desktop app', self.launch_desktop), ('Troubleshoot…', self.troubleshoot)]
         if not self.executable:
             buttons.append(('Console', self.launch))
         self.actions(buttons + [('Finish', self.window.destroy)])
+
+    def troubleshoot(self, topic=None):
+        TroubleshootingWizard(
+            self.window, configuration=self.current_config_hint,
+            launcher=lambda: launch_prerequisite_hint(self.root, self.executable),
+            port=dashboard_port_hint, installed=bool(self.executable), topic=topic,
+        )
+
+    def current_config_hint(self):
+        try:
+            plan = Plan(self.root, executable=self.executable)
+        except (OSError, ValueError) as error:
+            return config_hint(error)
+        if plan.original is None:
+            return 'No default configuration is saved yet. Use Setup to save the checks you want.'
+        return 'The saved configuration passed validation.'
 
     def copy_address(self, button):
         try:

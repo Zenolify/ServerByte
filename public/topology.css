@@ -1,0 +1,27 @@
+#topology summary {font-size:1.35rem;font-weight:700;cursor:pointer}
+#topology .sub {margin-block:.6rem}
+.map-grid,.map-traffic {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:1rem;margin-top:1rem}
+.map-traffic {grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem 1rem}
+.map-traffic > small {grid-column:1/-1;color:var(--muted)}
+.map-traffic strong {display:block;font-size:1.25rem;font-variant-numeric:tabular-nums}
+.map-track {border-radius:8px;overflow:hidden;background:var(--line);margin-top:.45rem}
+.map-track div {height:6px;background:var(--blue)}
+.map-traffic>div:nth-child(2) .map-track div {background:#13ad94}
+.map-list,.map-path {display:grid;gap:.55rem;align-content:start;overflow-wrap:anywhere;min-width:0}
+.map-list {max-height:26rem;overflow:auto;padding:5px}
+.map-path {position:relative;padding-left:1.4rem}
+.map-path:before {content:"";position:absolute;left:5px;top:.65rem;bottom:1.2rem;border-left:2px solid var(--line)}
+.map-path small {position:relative;letter-spacing:.1em;font-weight:650;color:var(--muted)}
+.map-path small:before {content:"";position:absolute;left:calc(1px - 1.4rem);top:.3rem;border-radius:100%;height:10px;width:10px;background:var(--blue)}
+.map-grid button,.map-node {min-width:0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.45rem;border:1px solid var(--line);border-radius:12px;padding:.8rem;text-align:left}
+.map-node {background:var(--tint)}
+.map-node p {width:100%}
+.map-list button[aria-pressed=true] {border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
+.map-state {font-weight:600;font-size:.85rem;display:inline-flex;gap:.35rem;align-items:center}
+.map-state:before {content:"";width:.58rem;height:.58rem;border-radius:50%;background:var(--muted)}
+.map-state[data-state=Up]:before {background:#0bb183}
+.map-state[data-state=Slow]:before {background:#e59a22}
+.map-state[data-state=Down] {border-radius:6px;background:#ffe1e2;color:#8c1426;padding:.15rem .4rem}
+.map-state[data-state=Down]:before {background:#c82445}
+.map-peer {display:flex;flex-wrap:wrap;gap:1rem;margin-top:.8rem;overflow-wrap:anywhere}
+@media(max-width:600px){.map-grid {grid-template-columns:1fr}.map-list {max-height:12rem}}

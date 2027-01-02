@@ -7,7 +7,10 @@ import sys
 
 @contextmanager
 def recovery_controller(cfg, *, name='ServerByte-Recovery-v1'):
-    if not any(spec.get('policy') in ('auto', 'approve') for spec in cfg.get('services', {}).values()):
+    actionable = (cfg.get('managedServices')
+                  or any(spec.get('actions') for spec in cfg.get('managedDocker', {}).get('containers', {}).values())
+                  or any(spec.get('policy') in ('auto', 'approve') for spec in cfg.get('services', {}).values()))
+    if not actionable:
         yield
         return
 

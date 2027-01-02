@@ -65,31 +65,38 @@ function initDashboardPersonalization({$, esc, update, toast}){
   const layoutId = name => name.toLowerCase()
   const layoutName = name => typeof name==='string' ? name.trim().slice(0,40).trim() : ''
   const layoutPreset = preset => preset==='compact' ? 'compact' : 'normal'
-  const savedLayouts = read(layoutsKey)
   const layouts = new Map()
-  for(const entry of Array.isArray(savedLayouts?.layouts) ? savedLayouts.layouts : []){
-    const name = layoutName(entry?.name)
-    const id = layoutId(name)
-    if(!id || id===defaultLayout || layouts.has(id))continue
-    const preset = layoutPreset(entry.preset)
-    layouts.set(id, {name, preset, widgets: normalizeWidgets(entry.widgets,preset)})
-  }
   function availableLayout(value){
     const id = layoutId(layoutName(value))
     return layouts.has(id) ? id : defaultLayout
   }
   const narrowScreen = window.matchMedia('(max-width: 700px)')
   const screenSize = () => narrowScreen.matches ? 'narrow' : 'wide'
-  let sharedLayout = availableLayout(savedLayouts?.active)
-  let separateLayouts = savedLayouts?.byScreen?.enabled===true
-  const screenLayouts = {
-    narrow: savedLayouts?.byScreen?.narrow == null ? null : availableLayout(savedLayouts.byScreen.narrow),
-    wide: savedLayouts?.byScreen?.wide == null ? null : availableLayout(savedLayouts.byScreen.wide),
-  }
+  const screenLayouts = {}
   const preferredLayout = () => separateLayouts ? (screenLayouts[screenSize()] ?? sharedLayout) : sharedLayout
-  let activeLayout = preferredLayout()
-  let defaultWidgets = normalizeWidgets(read(layoutKey),'normal')
-  let layout = layouts.get(activeLayout)?.widgets || defaultWidgets
+  let activeLayout, sharedLayout, separateLayouts, defaultWidgets, layout, accountScope = null
+
+  function useLocalLayouts(saved){
+    layouts.clear()
+    for(const entry of Array.isArray(saved?.layouts) ? saved.layouts : []){
+      const name = layoutName(entry?.name)
+      const id = layoutId(name)
+      if(!id || id===defaultLayout || layouts.has(id))continue
+      const preset = layoutPreset(entry.preset)
+      layouts.set(id, {name, preset, widgets: normalizeWidgets(entry.widgets,preset)})
+    }
+    sharedLayout = availableLayout(saved?.active)
+    separateLayouts = saved?.byScreen?.enabled===true
+    for(const size of ['narrow','wide']){
+      const selected = saved?.byScreen?.[size]
+      screenLayouts[size] = selected == null ? null : availableLayout(selected)
+    }
+    defaultWidgets = normalizeWidgets(saved?.defaultWidgets,'normal')
+    separateLayoutsInput.checked = separateLayouts
+    selectLayout(preferredLayout())
+  }
+  const browserLayouts = () => ({defaultWidgets: read(layoutKey), ...read(layoutsKey)})
+  const accountLayoutsKey = () => layoutsKey + '.account.' + accountScope
   const themes = ['scene', 'glacier', 'forest', 'violet', 'midnight']
   const savedAppearance = read(appearanceKey)
   const appearance = {
@@ -135,12 +142,16 @@ function initDashboardPersonalization({$, esc, update, toast}){
         button('up','Move up',index===0)+button('down','Move down',index===active.length-1)+'</div></div>'
     }).join(''))
   }
-  function saveProfiles(){
-    write(layoutsKey, {
+  function layoutSnapshot(){
+    return {
+      defaultWidgets,
       active: sharedLayout,
       layouts: [...layouts.values()],
       byScreen: {enabled: separateLayouts, ...screenLayouts},
-    })
+    }
+  }
+  function saveProfiles(){
+    write(accountScope ? accountLayoutsKey() : layoutsKey, layoutSnapshot())
   }
   function selectLayout(id){
     activeLayout = id
@@ -164,7 +175,7 @@ function initDashboardPersonalization({$, esc, update, toast}){
   function saveLayout(){
     if(activeLayout===defaultLayout){
       defaultWidgets = layout
-      write(layoutKey,defaultWidgets)
+      saveProfiles()
     }else{
       layouts.get(activeLayout).widgets = layout
       saveProfiles()
@@ -231,9 +242,126 @@ function initDashboardPersonalization({$, esc, update, toast}){
     saveLayout()
   }
   controls.ondragend = clearDrag
-  $('layout').onclick = () => $('layout-panel').showModal()
+  const layoutPanel = $('layout-panel')
+  const sync = $('layout-sync')
+  const syncStatus = $('layout-sync-status')
+  const saveAccount = $('save-account-layout')
+  const loadAccount = $('load-account-layout')
+  const refreshAccount = $('refresh-account-layout')
+  const importBrowser = document.createElement('button')
+  importBrowser.id = 'import-browser-layout'
+  importBrowser.type = 'button'
+  importBrowser.textContent = 'Copy layouts from this browser'
+  sync?.append(importBrowser)
+  let accountLayout = null, busy = false, version = 0
+
+  function syncButtons(){
+    saveAccount.disabled = busy || !accountLayout
+    loadAccount.disabled = busy || !accountLayout?.revision
+    refreshAccount.disabled = busy
+    importBrowser.disabled = busy
+  }
+  function displayAccount(copy){
+    accountLayout = copy
+    refreshAccount.hidden = true
+    syncStatus.textContent = copy.revision
+      ? 'An account layout is saved. Saving replaces the account copy. Loading replaces layouts in this browser for this account.'
+      : 'No account layout has been saved yet.'
+  }
+  async function layoutRequest(body){
+    const options = body === undefined ? {} : {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+    }
+    const response = await fetch('/api/dashboard-layout', options)
+    if(response.status===401 || response.status===403)throw new Error('Sign in again with this administrator account.')
+    const result = await response.json()
+    if(!response.ok)throw new Error(result.error || 'Unable to sync the account layout.')
+    if(result.scope!==accountScope)throw new Error('The signed-in account changed. Reopen the dashboard to continue.')
+    return result
+  }
+  async function withAccountLayout(action){
+    if(!accountScope || busy)return
+    const requestVersion = version
+    const current = () => requestVersion===version && layoutPanel.open
+    busy = true
+    syncButtons()
+    try{
+      await action(current)
+    }catch(error){
+      if(current()){
+        accountLayout = null
+        refreshAccount.hidden = false
+        syncStatus.textContent = error.message || 'Unable to sync the account layout.'
+      }
+    }finally{
+      if(requestVersion===version){
+        busy = false
+        syncButtons()
+      }
+    }
+  }
+  function checkAccountLayout(){
+    return withAccountLayout(async current => {
+      syncStatus.textContent = 'Checking the account layout…'
+      const copy = await layoutRequest()
+      if(current())displayAccount(copy)
+    })
+  }
+  function installLocalLayouts(saved){
+    try{
+      localStorage.setItem(accountLayoutsKey(), JSON.stringify(saved))
+    }catch{
+      throw new Error('This browser could not save your dashboard changes.')
+    }
+    useLocalLayouts(saved)
+  }
+  if(sync){
+    refreshAccount.onclick = checkAccountLayout
+    saveAccount.onclick = () => withAccountLayout(async current => {
+      if(accountLayout.revision && !window.confirm('Replace the saved account layout with the layouts from this browser?'))return
+      const body = {scope: accountScope, revision: accountLayout.revision, layout: layoutSnapshot()}
+      if(body.layout.layouts.length>8){
+        syncStatus.textContent = 'Account sync supports up to 8 named layouts.'
+        return
+      }
+      const copy = await layoutRequest(body)
+      if(!current())return
+      displayAccount(copy)
+      syncStatus.textContent = 'Layouts saved to your account.'
+    })
+    loadAccount.onclick = () => withAccountLayout(async current => {
+      const copy = await layoutRequest()
+      if(!current())return
+      if(copy.revision!==accountLayout.revision){
+        throw new Error('The saved layout changed. Check the saved layout and try again.')
+      }
+      if(!window.confirm('Replace your layouts in this browser with your saved account layout?'))return
+      installLocalLayouts(copy.layout)
+      displayAccount(copy)
+      syncStatus.textContent = 'Account layouts loaded in this browser.'
+    })
+    importBrowser.onclick = () => {
+      if(!window.confirm('Replace your current account layouts in this browser with this browser’s original layouts?'))return
+      try{
+        installLocalLayouts(browserLayouts())
+        syncStatus.textContent = 'Original browser layouts copied to this account in this browser.'
+      }catch(error){
+        syncStatus.textContent = error.message
+      }
+    }
+  }
+  function resetSync(){
+    version++
+    accountLayout = null
+    busy = false
+    if(sync)syncButtons()
+  }
+  layoutPanel.addEventListener('close', resetSync)
+  $('layout').onclick = () => {
+    layoutPanel.showModal()
+    if(sync && accountScope)checkAccountLayout()
+  }
   layoutPicker.onchange = () => chooseLayout(layoutPicker.value)
-  separateLayoutsInput.checked = separateLayouts
   separateLayoutsInput.onchange = () => {
     separateLayouts = separateLayoutsInput.checked
     if(separateLayouts){
@@ -310,13 +438,24 @@ function initDashboardPersonalization({$, esc, update, toast}){
   }
 
   renderAppearance()
-  selectLayout(activeLayout)
+  useLocalLayouts(browserLayouts())
   return {
-    setAccess(isAdmin){
-      if(admin===isAdmin)return
+    setAccess(isAdmin, scope){
+      const nextScope = isAdmin && typeof scope==='string' && /^[a-f0-9]{64}$/.test(scope) ? scope : null
+      if(admin===isAdmin && accountScope===nextScope)return
       admin = isAdmin
       if(!admin)update('dashboard-peers','')
-      renderLayout()
+      if(accountScope!==nextScope){
+        accountScope = nextScope
+        resetSync()
+        useLocalLayouts(accountScope ? read(accountLayoutsKey()) : browserLayouts())
+        if(sync){
+          sync.hidden = !accountScope
+          if(accountScope && layoutPanel.open)checkAccountLayout()
+        }
+      }else{
+        renderLayout()
+      }
     },
     syncServices,
     icon,

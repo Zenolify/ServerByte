@@ -4,9 +4,17 @@ Open **Settings** as a local administrator. Give the server a name, choose a sma
 
 **Edit layout** moves, hides and resizes dashboard widgets. Drag a handle beside a widget name or use **Move up** and **Move down**. **Reset layout** restores the original widgets, order and sizes. You can choose a dashboard theme or match the companion scene.
 
-To keep a second arrangement, open **Edit layout**, enter a name and choose the normal or compact preset. Compact puts services first. Switch between saved layouts to restore widget order, widths and visibility. Reset affects only the selected layout. Deleting a named layout returns to Default. Your original layout is retained. Layouts belong to this browser profile and share the theme, service icons and personal note. Keep private details out of names and notes.
+To keep a second arrangement, open **Edit layout**, enter a name and choose the normal or compact preset. Compact puts services first. Switch between saved layouts to restore widget order, widths and visibility. Reset affects only the selected layout. Deleting a named layout returns to Default. Your original layout is retained. Layouts share the theme, service icons and personal note in this browser profile. Keep private details out of names and notes.
 
-To switch layouts automatically, enable **Use different layouts for narrow and wider screens** and select a layout at each width. Narrow means 700 pixels or less. Use two different names to keep edits independent. These choices stay in the current browser and do not sync between devices.
+To switch layouts automatically, enable **Use different layouts for narrow and wider screens** and select a layout at each width. Narrow means 700 pixels or less. Use two different names to keep edits independent. These choices are included when you save layouts to an account.
+
+### Use your layouts on another device
+
+Sign in with a named administrator account and open **Edit layout**. Each named administrator has their own layouts in the browser. If you already made layouts before signing in to a named account, choose **Copy layouts from this browser** to copy them into your account's space on this device.
+
+Choose **Save to account** to store the Default layout, up to eight named layouts, and the narrow and wider screen selections on this ServerByte installation. On another device with an authorised administrator session on the same installation, open **Edit layout** and choose **Load from account**. Confirm before replacing that device's layouts for the account. Edits stay in the current browser until you save again. If another device saves while you are editing, choose **Check saved layout** before deciding whether to load or replace the account copy.
+
+The sync includes widget order, visibility and width, preset choices and layout names. Note text, themes, icons, bookmarks and credentials stay out of the account copy. ServerByte's existing administrator access restrictions apply.
 
 On the local administrator dashboard, **Last 24 hours** shows one bar per hour, oldest first. A mixed hour has both passing and failing checks. A gap means no recorded checks and counts toward neither result. The summary counts observations rather than minutes of availability. ServerByte reuses existing check history for up to 32 services and refreshes the summary at most every five minutes. It sends no extra probes.
 

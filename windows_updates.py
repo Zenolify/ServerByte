@@ -111,7 +111,7 @@ def check_test_build(path, expected, current):
     return label(version)
 
 
-def signature(path):
+def signature(path, *, require_timestamp=False):
     """Use Windows' built-in Authenticode policy and signed version resource."""
     regular_stat(path)
     if sys.platform != 'win32':
@@ -128,7 +128,8 @@ def signature(path):
         "$ErrorActionPreference = 'Stop'; "
         "$s = Microsoft.PowerShell.Security\\Get-AuthenticodeSignature -LiteralPath $p; "
         "if ($s.Status -ne 'Valid' -or $s.SignatureType -ne 'Authenticode') { exit 1 }; "
-        "$v = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($p); "
+        + ("if ($null -eq $s.TimeStamperCertificate) { exit 1 }; " if require_timestamp else "")
+        + "$v = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($p); "
         "[Console]::WriteLine($s.SignerCertificate.Thumbprint); "
         "[Console]::WriteLine(('{0}.{1}.{2}.{3}' -f "
         "$v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart,$v.FilePrivatePart))"

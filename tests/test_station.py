@@ -33,6 +33,12 @@ class HomeTests(unittest.TestCase):
     def inspected(self, status='exited'):
         return io.ContainerIdentity(CONTAINER_ID, '/player', status), 'summary'
 
+    def test_probe_suppression_is_not_a_maintenance_window(self):
+        self.s.sample(self.pet.vitals, {'TV': dict(ok=False, detail='TLS validation failed',
+                      maintenance=True, activity={}, ms=None)}, self.now)
+        self.sample(True, 1)
+        self.assertFalse(self.s.db.execute("SELECT 1 FROM events WHERE title LIKE 'Maintenance %'").fetchall())
+
     def test_native(self):
         self.assertIsNotNone(host_metrics.network())
         self.assertGreater(host_metrics.memory()[1], 0)
@@ -439,6 +445,15 @@ class HomeTests(unittest.TestCase):
             clock.return_value = 240
             self.assertEqual(self.s.live_history(), {'points': []})
             self.assertFalse(sql)
+
+    def test_analysis_does_not_recount_cached_network_readings(self):
+        with patch.object(self.s.network_insights, 'observe') as observe, patch.object(
+                host_metrics, 'network', return_value=(10, 20)):
+            self.s.pulse()
+            self.sample(True)
+            self.sample(True)
+            self.assertEqual(observe.call_count, 1)
+            self.assertNotIn('unavailable', self.s.intelligence())
 
     def test_idle_network_sampling_and_visible_companion(self):
         with patch('station.time.monotonic') as clock, patch.object(host_metrics, 'network') as read:

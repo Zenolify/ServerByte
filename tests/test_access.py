@@ -83,6 +83,49 @@ class AccessTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_local_intelligence_and_reports_are_admin_only(self):
+        self.start({'privateAccess': True})
+        admin = basic('admin', ADMIN)
+        viewer = basic('viewer', VIEW)
+        for auth, allowed in ((admin, True), (viewer, False)):
+            status, _, body = self.request('GET', '/api/state?view=monitor', auth=auth)
+            self.assertEqual(status, 200)
+            self.assertEqual('intelligence' in json.loads(body), allowed)
+            status, _, data = self.request('GET', '/api/health-report?days=30', auth=auth)
+            self.assertEqual(status, 200 if allowed else 403)
+            if allowed:
+                self.assertEqual(json.loads(data)['days'], 30)
+        for query in ('', 'days=2', 'days=1&days=7', 'days='):
+            self.assertEqual(self.request('GET', '/api/health-report?' + query, auth=admin)[0], 400)
+        for cfg in ({'adaptiveSampling': 1}, {'networkInsights': {'probesEnabled': True}},
+                    {'serviceDependencies': {'missing': ['upstream']}}):
+            with self.assertRaises(ValueError):
+                integrations.validate_config(cfg)
+
+    def test_monitor_analyses_and_annotations_are_local_admin_only(self):
+        self.start({'privateAccess': True, 'privateHost': PRIVATE_HOST})
+        admin, viewer = basic('admin', ADMIN), basic('viewer', VIEW)
+        self.pet.record_event('demo', 'Test alert', 'local detail')
+        for path in ('/api/incidents', '/api/application-history?kind=docker', '/api/dashboard-layout'):
+            self.assertEqual(self.request('GET', path, auth=viewer)[0], 403)
+            self.assertEqual(self.request('GET', path, auth=viewer, host=PRIVATE_HOST)[0], 403)
+        status, _, raw = self.request('GET', '/api/incidents', auth=admin)
+        self.assertEqual(status, 200)
+        event = next(e for e in json.loads(raw)['events'] if e['title'] == 'Test alert')
+        note = {'action': 'save-note', 'id': event['id'], 'revision': 0, 'note': 'local test note'}
+        for auth, origin, expected in ((admin, None, 403), (viewer, self.origin, 403),
+                                       (admin, self.origin, 200)):
+            status, _, _ = self.request('POST', '/api/incidents', auth=auth, origin=origin, payload=note)
+            self.assertEqual(status, expected)
+        self.assertIn(b'local test note', self.request('GET', '/api/incidents', auth=admin)[2])
+        for auth in (viewer, admin):
+            data = json.loads(self.request('GET', '/api/state?view=monitor', auth=auth)[2])
+            self.assertNotIn('incidentTimeline', data)
+            self.assertEqual('proxyDomains' in data, auth == admin)
+            self.assertEqual('dockerInventoryAt' in data, auth == admin)
+        self.assertEqual(self.request('GET', '/api/application-history?kind=docker', auth=admin)[0], 200)
+        self.assertEqual(self.request('GET', '/api/application-history?kind=unknown', auth=admin)[0], 400)
+
     def test_default_loopback_behavior_and_origin_requirement(self):
         self.start({}, {})
         self.assertEqual(self.request('GET', '/api/summary')[0], 200)

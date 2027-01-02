@@ -2,6 +2,7 @@
 import base64
 import json
 import re
+import secrets
 import threading
 import time
 from urllib.error import HTTPError
@@ -37,6 +38,7 @@ class Channel:
     enabled = False
 
     def __init__(self, db, lock):
+        self.db, self.lock = db, lock
         self.contact = setting('PUSH_CONTACT')
         if not self.contact:
             return
@@ -44,10 +46,9 @@ class Channel:
             raise ValueError('PUSH_CONTACT requires a mailto address')
         from cryptography.hazmat.primitives import serialization as fmt
         from cryptography.hazmat.primitives.asymmetric import ec
-        self.db, self.lock = db, lock
         self.pending = threading.Event()
         with lock, db:
-            db.execute('CREATE TABLE IF NOT EXISTS push_devices(endpoint TEXT PRIMARY KEY)')
+            self._ensure_inventory()
             row = db.execute("SELECT v FROM state WHERE k='pushKey'").fetchone()
             if row:
                 self.key = fmt.load_der_private_key(row[0], password=None)
@@ -71,7 +72,44 @@ class Channel:
                 return
             if self.db.execute('SELECT count(*) FROM push_devices').fetchone()[0] >= LIMIT:
                 raise ValueError('Device limit reached')
-            self.db.execute('INSERT INTO push_devices VALUES (?)', (endpoint,))
+            self.db.execute('INSERT INTO push_devices(endpoint, handle, created) VALUES (?, ?, ?)',
+                            (endpoint, secrets.token_urlsafe(18), int(time.time())))
+
+    def _ensure_inventory(self):
+        self.db.execute("""CREATE TABLE IF NOT EXISTS push_devices (
+            endpoint TEXT PRIMARY KEY, handle TEXT, created INTEGER)""")
+        columns = {row[1] for row in self.db.execute('PRAGMA table_info(push_devices)')}
+        if 'handle' not in columns:
+            self.db.execute('ALTER TABLE push_devices ADD COLUMN handle TEXT')
+        if 'created' not in columns:
+            self.db.execute('ALTER TABLE push_devices ADD COLUMN created INTEGER')
+        self.db.execute('CREATE UNIQUE INDEX IF NOT EXISTS push_handles ON push_devices(handle)')
+        rows = self.db.execute('SELECT endpoint FROM push_devices WHERE handle IS NULL').fetchall()
+        self.db.executemany('UPDATE push_devices SET handle=? WHERE endpoint=?',
+                            [(secrets.token_urlsafe(18), endpoint) for endpoint, in rows])
+
+    def inventory(self):
+        with self.lock, self.db:
+            if not self._has_devices():
+                return []
+            self._ensure_inventory()
+            rows = self.db.execute(
+                'SELECT handle, created FROM push_devices ORDER BY created DESC, handle LIMIT ?',
+                (LIMIT,),
+            ).fetchall()
+        return [{'id': handle, 'subscribed': created} for handle, created in rows]
+
+    def _has_devices(self):
+        return self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='push_devices'",
+        ).fetchone() is not None
+
+    def revoke(self, handle):
+        with self.lock, self.db:
+            if not self._has_devices():
+                return False
+            self._ensure_inventory()
+            return self.db.execute('DELETE FROM push_devices WHERE handle=?', (handle,)).rowcount == 1
 
     def notify(self):
         if self.enabled:
@@ -87,18 +125,24 @@ class Channel:
                 continue
             self.pending.clear()
             with self.lock:
-                rows = self.db.execute('SELECT endpoint FROM push_devices LIMIT ?', (LIMIT,)).fetchall()
-            for (endpoint,) in rows:
+                rows = self.db.execute('SELECT endpoint, handle FROM push_devices LIMIT ?', (LIMIT,)).fetchall()
+            for endpoint, handle in rows:
                 if stop.is_set():
                     return
+                with self.lock:
+                    active = self.db.execute(
+                        'SELECT 1 FROM push_devices WHERE endpoint=? AND handle=?', (endpoint, handle),
+                    ).fetchone()
+                if not active or getattr(self, 'muted', lambda: False)():
+                    continue
                 try:
-                    self.deliver(endpoint)
+                    self.deliver(endpoint, handle=handle)
                 except Exception:
                     # Avoid disclosing capability URLs in logs.
                     continue
             stop.wait(60)
 
-    def deliver(self, endpoint):
+    def deliver(self, endpoint, *, handle=None):
         if not TARGET.fullmatch(endpoint):
             return
         audience = endpoint[:endpoint.index('/', 8)]
@@ -111,4 +155,9 @@ class Channel:
                 pass
         except HTTPError as error:
             if error.code in (404, 410):
-                self.update(dict(endpoint=endpoint, subscribe=False))
+                if handle is None:
+                    self.update(dict(endpoint=endpoint, subscribe=False))
+                else:
+                    with self.lock, self.db:
+                        self.db.execute('DELETE FROM push_devices WHERE endpoint=? AND handle=?',
+                                        (endpoint, handle))

@@ -145,6 +145,8 @@ class Dispatcher:
                     break
             else:
                 return
+        elif name == 'Domain registration' and title == 'Renewal due':
+            key, message = ('renewal',), 'Review a domain registration expiry in ServerByte.'
         elif name == 'Daily report':
             key, message = ('report',), 'The daily health report is ready.'
         else:
@@ -182,7 +184,7 @@ class Dispatcher:
                     continue
                 _, message = self.pending.popitem(last=False)
             for channel in ('ntfy', 'email'):
-                if channel in self.channels:
+                if channel in self.channels and not getattr(self, 'muted', lambda: False)():
                     self._deliver(channel, message, report_failure)
 
     def _deliver(self, channel, message, report_failure):

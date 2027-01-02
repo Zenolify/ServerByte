@@ -1,0 +1,40 @@
+#incident-timeline { margin: 16px 0; min-width: 0; overflow-wrap: anywhere }
+#incident-timeline .incident-stats,
+#incident-timeline .incident-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+#incident-timeline .incident-stats div { padding: 10px 12px; background: var(--tint); border-radius: 10px }
+#incident-timeline dt { font-size: .88rem; color: var(--muted) }
+#incident-timeline dd { margin: 0; font-size: 1.3rem; font-weight: 700; font-variant-numeric: tabular-nums }
+#incident-list { list-style: none; padding: 0; margin: 0 }
+#incident-list li { border-top: 1px solid var(--line); padding: 16px 0 }
+#incident-list h3 { margin: 6px 0; font-size: 1.05rem; letter-spacing: normal }
+#incident-list p { margin: 5px 0 }
+#incident-timeline .incident-meta,
+#incident-timeline .incident-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+#incident-timeline .incident-meta,
+#incident-timeline .incident-acknowledged { font-size: .85rem; color: var(--muted) }
+#incident-timeline .incident-severity { border-radius: 6px; padding: 2px 7px; font-weight: 700; background: #edf2f6; color: #344b63 }
+#incident-timeline [data-severity="critical"] { background: #fbe5e9; color: #8d253e }
+#incident-timeline [data-severity="warning"] { background: #fff0cd; color: #725007 }
+#incident-timeline [data-severity="recovery"] { background: #dff6ec; color: #126648 }
+#incident-timeline .incident-controls { margin-top: 8px }
+#incident-timeline [aria-disabled="true"] { color: var(--muted); cursor: default; background: #f4f7fa }
+#incident-timeline .incident-editor { margin-top: 8px }
+#incident-timeline summary { cursor: pointer; width: fit-content; font-weight: 600 }
+#incident-timeline .incident-editor label { margin: 8px 0 }
+#incident-timeline .incident-note {
+  border: 1px solid #8e9eaa;
+  border-radius: 8px;
+  resize: vertical;
+  padding: 8px;
+  width: 100%;
+  color: inherit;
+  font: inherit;
+}
+#incident-timeline .incident-saved-note { white-space: pre-wrap }
+#incident-timeline :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px }
+#incident-feedback:empty { display: none }

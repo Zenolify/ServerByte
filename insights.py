@@ -5,6 +5,7 @@ from local_files import read_bounded
 import time
 import threading
 from itertools import islice
+from pathlib import Path
 
 DAY = 86400
 
@@ -42,7 +43,7 @@ def summary(db, start, seconds, max_gap=45):
     return result
 
 
-def sensor_export(root, now):
+def sensor_reading(root, now):
     # Optional input from an existing trusted sensor tool, e.g. on Windows.
     try:
         raw = read_bounded(root / 'status' / 'cpu-temperature.json', 1024)
@@ -50,9 +51,45 @@ def sensor_export(root, now):
         value, stamp = obj['celsius'], obj['updated']
         if (type(stamp) is int and 0 <= now-stamp <= 60
                 and type(value) in (float, int) and -20 <= value <= 130):
-            return round(value, 1)
+            active = obj.get('throttled')
+            evidence = {True: 'sensor-active', False: 'sensor-inactive'}
+            return round(value, 1), evidence[active] if type(active) is bool else None
     except (ValueError, OSError, TypeError, KeyError, RecursionError):
         pass
+    return None, None
+
+
+def sensor_export(root, now):
+    return sensor_reading(root, now)[0]
+
+
+def throttle_counts(root=Path('/sys/devices/system/cpu')):
+    """Read bounded Linux hardware counters when the kernel exports them."""
+    counters = {}
+    try:
+        with os.scandir(root) as entries:
+            for entry in islice(entries, 1024):
+                if not entry.name.startswith('cpu') or not entry.name[3:].isdigit():
+                    continue
+                for kind in ('core_throttle_count', 'package_throttle_count'):
+                    path = Path(entry.path) / 'thermal_throttle' / kind
+                    try:
+                        with path.open('rb') as stream:
+                            value = stream.read(32).strip()
+                        if len(value) < 31 and value.isdigit():
+                            counters[entry.name, kind] = int(value)
+                    except OSError:
+                        continue
+    except OSError:
+        pass
+    return counters
+
+
+def throttle_evidence(current, previous):
+    comparable = {key: count - previous[key] for key, count in current.items()
+                  if key in previous and count >= previous[key]}
+    if comparable:
+        return 'counter-increased' if any(comparable.values()) else 'counter-unchanged'
     return None
 
 
@@ -64,7 +101,7 @@ def temperature(api):
     return round(max(values), 1) if values else None
 
 
-def processes(api, previous, now):
+def processes(api, previous, now, *, include_identity=False):
     counters, rows = {}, []
     for proc in islice(api.process_iter(), 1024):
         try:
@@ -81,7 +118,10 @@ def processes(api, previous, now):
             stamp, old = previous[ident]
             if 0 < now-stamp <= 120 and old <= total:
                 cpu = min(100, round(100*(total-old)/(now-stamp)/(os.cpu_count() or 1), 1))
-        rows.append(dict(name=name, memory=memory, cpu=cpu))
+        row = dict(name=name, memory=memory, cpu=cpu)
+        if include_identity:
+            row.update(pid=ident[0], started=ident[1])
+        rows.append(row)
     return counters, {key: sorted(rows, key=lambda row: row[key] or 0, reverse=True)[:5]
                       for key in ('memory', 'cpu')}
 
@@ -92,13 +132,14 @@ class SystemStats:
         self.process = cfg.get('processStats', False)
         self.temp = cfg.get('cpuTemperature', False)
         self.previous = {}
+        self.previous_throttle = {}
         self.last = -float('inf')
         self.cached = {}
         self.busy = threading.Lock()
 
-    def poll(self):
+    def poll(self, interval=30):
         now = time.monotonic()
-        if not (self.process or self.temp) or now-self.last < 30 or not self.busy.acquire(False):
+        if not (self.process or self.temp) or now-self.last < interval or not self.busy.acquire(False):
             return
         self.last = now
         try:
@@ -109,13 +150,17 @@ class SystemStats:
     def collect(self, now):
         result = {}
         try:
-            if self.temp and self.root is not None:
-                result['temperature'] = sensor_export(self.root, time.time())
+            if self.temp:
+                degrees, evidence = sensor_reading(self.root, time.time()) if self.root is not None else (None, None)
+                result['temperature'] = degrees
+                counters = throttle_counts()
+                result['throttleEvidence'] = evidence or throttle_evidence(counters, self.previous_throttle)
+                self.previous_throttle = counters
             import psutil
-            if self.process:
-                self.previous, result['top'] = processes(psutil, self.previous, now)
             if self.temp and result.get('temperature') is None:
                 result['temperature'] = temperature(psutil)
+            if self.process:
+                self.previous, result['top'] = processes(psutil, self.previous, now, include_identity=True)
         except Exception:
             # Optional sensors must never affect checks or expose error details.
             pass
@@ -123,10 +168,19 @@ class SystemStats:
             self.cached = (now, result)
             self.busy.release()
 
-    def snapshot(self):
+    def snapshot(self, *, for_trends=False):
         cached = self.cached
         result = dict(processEnabled=self.process, tempEnabled=self.temp,
                       cores=os.cpu_count())
-        if cached and 0 <= time.monotonic()-cached[0] <= 90:
-            result.update(cached[1])
+        if cached:
+            age = time.monotonic() - cached[0]
+            if 0 <= age <= 90:
+                result.update(cached[1])
+                if for_trends:
+                    result.update(collectedMonotonic=cached[0], sampleAgeSeconds=age)
+                else:
+                    result.pop('throttleEvidence', None)
+                    if 'top' in result:
+                        result['top'] = {key: [{field: row[field] for field in ('name', 'memory', 'cpu')}
+                                               for row in rows] for key, rows in result['top'].items()}
         return result

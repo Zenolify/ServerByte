@@ -20,6 +20,10 @@ ServerByte shows CPU, memory, disk space and service health on a private dashboa
 
 **Make a desktop shortcut** for the ZIP version by right-clicking `Start-ServerByte.cmd` and choosing **Send to → Desktop (create shortcut)**. On Windows 11, choose **Show more options** first. Keep the extracted folder in place.
 
+**Need help?** Open **Troubleshoot…** in [ServerByte Setup](docs/setup.md) to check configuration and launch problems. For damaged program files, rerun the trusted same-version [Windows installer](docs/windows5.md) and choose **Repair program files**.
+
+**Moving settings or keeping daily copies?** Open [Configuration backups](docs/configuration.md) in the desktop app. Daily backups are off by default.
+
 ## Five-minute Windows quickstart
 
 **Windows installer** — [Check GitHub Releases](https://github.com/Zenolify/ServerByte/releases) for a published installer. If none is listed, use the portable ZIP below. Unsigned Actions builds are for isolated testing. [Installer checks and signing](docs/release-validation.md)
@@ -59,6 +63,18 @@ See [guided private sign-in, authenticator codes and security history](docs/secu
 Live graphs refresh every two seconds while visible. The first minute can be sparse because idle network samples are 15 seconds apart. Missing readings leave gaps. Service checks keep their configured intervals. Select a longer range to see availability.
 
 History builds while ServerByte runs, even with the browser closed. Gaps in monitoring are excluded from availability. On Windows, allow two samples for [physical disk rates](docs/monitoring.md#read-windows-storage). Unavailable mappings stay blank. Temperature and drive failure prediction depend on hardware and are off by default.
+
+### Find your dashboard tools
+
+- Choose **Edit layout** to reorder, resize or hide widgets. A named local administrator can [save a layout to their account](docs/dashboard.md) and load it on another device.
+- Open **Monitor** as a local administrator and choose [Applications](docs/applications.md), [Network map](docs/display.md) or [Incidents](docs/incidents.md). Use **Search or jump to** to reach any of these sections.
+- On **Dashboard**, choose [TV mode](docs/display.md) for large readings and rotating service pages. On smaller screens, swipe across a clear area to change views or use the navigation buttons.
+
+### Review health signals on the server
+
+Open **Monitor → Health signals** as a local administrator. Expand [Resources](docs/resource-trends.md), [Network](docs/network-insights.md) or [Service reliability](docs/service-intelligence.md). [Advisories](docs/intelligent-alerts.md) suggest checks without performing recovery. Internet checks, speed tests and optional sensor collection start disabled.
+
+Under **Health report**, choose **Daily**, **Weekly** or **30 days**. Check the sample counts and unknown time before comparing periods. A full 30-day comparison needs 60 days of retained observations. Use **Download CSV** or **Print / Save PDF** to keep a copy. [Read how scores and coverage work](docs/health-reports.md).
 
 ## Configure your checks
 
@@ -111,6 +127,8 @@ SSH forwarding appears local to ServerByte. Leave the admin password unset for v
 
 - **Observe** records incidents. **Approve** requires confirmation. **Auto** may start an explicitly bound, created or exited Docker container after three failures and a fresh check. A running container requires approval to restart.
 - Recovery permits two attempts per incident with a five-minute cooldown. Keep databases, storage and intentionally stopped services on observe. See [recovery limits](docs/monitoring.md#docker-recovery-and-resource-limits) before granting Docker access.
+- [Server management](docs/management.md) covers local Windows controls, maintenance windows, domain reminders, access permissions and desktop configuration history.
+- [Managed Docker](docs/managed-docker.md) gives local administrators an opt-in panel for container health, restart activity, local image drift, allowed actions and recent redacted logs.
 - Keep `home.json`, backups and `.data/` outside `public/`. Protect them with account permissions. Use environment variables for credentials and review diagnostic exports before sharing.
 - Upgrading from FrostByte? Keep your existing data folder. Update shortcuts that point to `Start-FrostByte.cmd` to use `Start-ServerByte.cmd`. Existing `FROSTBYTE_*` settings still work. Matching `SERVERBYTE_*` values take precedence.
 

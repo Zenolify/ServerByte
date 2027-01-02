@@ -1,6 +1,7 @@
 """Interactive Windows dashboard. Only controls the server started here."""
 from pathlib import Path
 import argparse
+import json
 from http.client import HTTPException
 import os
 import queue
@@ -10,6 +11,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import server
+from desktop_configuration import DesktopConfiguration, ERRORS as CONFIG_ERRORS, UnsavedConfiguration
 import release_check
 import tray_health
 from windows_tray import Tray
@@ -75,6 +77,9 @@ class Dashboard:
         self.checking_updates = False
         self.updater = updater
         self.updates_window = None
+        self.configuration = None
+        self.configuration_window = None
+        self.configuration_status = ''
         self.updating = False
         self.update_progress = ''
         self.restore_check_message = ''
@@ -128,6 +133,10 @@ class Dashboard:
             self.links.append(link)
         tools = row()
         button(tools, 'Mini widget', self.show_mini).pack(side='left')
+        config_button = button(tools, 'Configuration backups', self.configuration_options)
+        config_button.pack(side='left', padx=6)
+        config_button.configure(state='disabled')
+        self.links.append(config_button)
         footer = row()
         self.hide_button = button(footer, 'Minimise to tray', self.hide)
         self.hide_button.pack(side='left')
@@ -151,6 +160,7 @@ class Dashboard:
             self.root.after(1500, self.automatic_tick)
         self.tick()
         self.update_values()
+        self.root.after(1500, self.configuration_tick)
 
     def open(self, page=None):
         if self.http and not self.stopping:
@@ -226,6 +236,163 @@ class Dashboard:
         self.mini.update(tray_health.MESSAGES[self.health],
                          values if values is not None else readings(self.pet) if available else ('—',) * 4,
                          available)
+
+    def configuration_options(self):
+        if self.stopping or not self.configuration:
+            return
+        if self.configuration_window is not None and self.configuration_window.winfo_exists():
+            self.configuration_window.lift()
+            return
+        window = self.configuration_window = tk.Toplevel(self.root)
+        window.title('ServerByte configuration backups')
+        window.configure(padx=18, pady=16)
+        ttk.Label(window, text='Configuration backups', font=('Segoe UI', 16, 'bold')).pack(anchor='w')
+        ttk.Label(window, wraplength=430, text=(
+            'Portable exports contain basic monitor settings. Daily backups contain the complete saved '
+            'configuration and stay in the private ServerByte data folder.')).pack(anchor='w', pady=(8, 12))
+        for title, command in (
+                ('Export monitor settings…', self.export_configuration),
+                ('Import monitor settings…', self.import_configuration),
+                ('Restore monitor settings from a daily backup…', self.restore_configuration)):
+            ttk.Button(window, text=title, command=command).pack(anchor='w', pady=(0, 6))
+        self.schedule_button = ttk.Button(window, command=self.toggle_configuration_schedule)
+        self.schedule_button.pack(anchor='w', pady=(8, 6))
+        self.configuration_notice = ttk.Label(window, wraplength=430)
+        self.configuration_notice.pack(anchor='w')
+        self.refresh_configuration_options()
+
+    def refresh_configuration_options(self):
+        window = self.configuration_window
+        if window is None or not window.winfo_exists():
+            return
+        try:
+            enabled = self.configuration.enabled()
+        except CONFIG_ERRORS:
+            self.schedule_button.configure(state='disabled', text='Daily backup schedule unavailable')
+        else:
+            title = 'Disable daily backups…' if enabled else 'Enable daily backups…'
+            self.schedule_button.configure(state='normal', text=title)
+        self.configuration_notice.configure(text=self.configuration_status)
+
+    def configuration_tick(self):
+        if self.http and not self.stopping:
+            try:
+                created = self.configuration.tick()
+            except UnsavedConfiguration:
+                self.configuration_status = 'Daily backup check failed. Save settings in ServerByte Setup first.'
+            except CONFIG_ERRORS:
+                self.configuration_status = 'Daily backup check failed. Check private storage and saved settings.'
+            else:
+                if created:
+                    self.configuration_status = 'Today’s private daily backup is saved.'
+                elif self.configuration_status.startswith('Daily backup check failed'):
+                    self.configuration_status = ''
+            self.refresh_configuration_options()
+        self.root.after(60_000, self.configuration_tick)
+
+    def export_configuration(self):
+        if self.stopping:
+            return
+        window = self.configuration_window
+        destination = filedialog.asksaveasfilename(parent=window, title='Export monitor settings to a new file',
+                                                   initialfile='serverbyte-monitor-settings.json',
+                                                   defaultextension='.json', filetypes=[('JSON files', '*.json')])
+        if destination and not self.stopping:
+            try:
+                self.configuration.export(destination)
+            except UnsavedConfiguration:
+                messagebox.showerror('Export unavailable', 'Save settings in ServerByte Setup first.', parent=window)
+            except CONFIG_ERRORS:
+                messagebox.showerror('Export unavailable', 'Choose a new JSON file in a private local folder.',
+                                     parent=window)
+            else:
+                messagebox.showinfo('Settings exported', 'The portable monitor settings were saved.', parent=window)
+
+    def import_configuration(self):
+        if self.stopping:
+            return
+        source = filedialog.askopenfilename(parent=self.configuration_window, title='Import portable monitor settings',
+                                            filetypes=[('JSON files', '*.json')])
+        if source:
+            self.review_configuration(source)
+
+    def restore_configuration(self):
+        if self.stopping:
+            return
+        window = self.configuration_window
+        try:
+            snapshots = self.configuration.snapshots()
+        except CONFIG_ERRORS:
+            messagebox.showerror('Restore unavailable', 'The private backup folder could not be read.', parent=window)
+            return
+        if not snapshots:
+            messagebox.showinfo('Daily backups', 'There are no saved daily backups.', parent=window)
+            return
+        dates = '\n'.join(f'{index}. {path.name[6:16]} (UTC)' for index, path in enumerate(snapshots, 1))
+        choice = simpledialog.askinteger('Restore monitor settings', f'Choose a daily backup by number.\n\n{dates}',
+                                         minvalue=1, maxvalue=len(snapshots), parent=window)
+        if choice is not None:
+            self.review_configuration(snapshots[choice - 1], scheduled=True)
+
+    def review_configuration(self, source, *, scheduled=False):
+        if self.stopping:
+            return
+        window = self.configuration_window
+        try:
+            review = self.configuration.review(source, scheduled=scheduled)
+        except UnsavedConfiguration:
+            messagebox.showerror('Settings rejected', 'Save settings in ServerByte Setup first.', parent=window)
+            return
+        except CONFIG_ERRORS:
+            messagebox.showerror('Settings rejected', 'Choose a valid ServerByte configuration file.', parent=window)
+            return
+        original, proposed, services, peers = review
+        current_days = json.loads(original).get('retentionDays', 30)
+        new_days = json.loads(proposed).get('retentionDays', 30)
+        retention = f'History retention: {current_days} → {new_days} days. '
+        if new_days < current_days:
+            retention += 'Older history may be permanently deleted. The settings backup does not include history. '
+        if not messagebox.askyesno(
+                'Apply monitor settings?',
+                f'Replace the saved monitor settings with {services} service checks and {peers} peers? '
+                'New and changed checks will be observe-only and omit local-only options. New or changed '
+                'Immich, Jellyfin, Nextcloud, Syncthing and Caddy checks will use TCP. '
+                f'{retention}ServerByte saves a private copy of the current settings first. '
+                'Reopen ServerByte to apply the changes.', parent=window, default='no'):
+            return
+        if self.stopping:
+            return
+        try:
+            self.configuration.apply(review)
+        except CONFIG_ERRORS:
+            messagebox.showerror('Settings could not be applied',
+                                 'Check private storage and review the file again if saved settings changed.',
+                                 parent=window)
+        else:
+            messagebox.showinfo('Settings saved', 'Exit and reopen ServerByte to apply the changes.', parent=window)
+
+    def toggle_configuration_schedule(self):
+        if self.stopping:
+            return
+        window = self.configuration_window
+        try:
+            enable = not self.configuration.enabled()
+            prompt = ('Save up to seven complete configuration copies in ServerByte’s private data folder '
+                      'while this desktop app runs?' if enable else
+                      'Stop creating daily configuration backups? Existing copies will stay in private storage.')
+            if self.stopping or not messagebox.askyesno('Change daily backups?', prompt, parent=window):
+                return
+            if self.stopping:
+                return
+            self.configuration.set_enabled(enable)
+        except UnsavedConfiguration:
+            messagebox.showerror('Backup schedule unavailable', 'Save settings in ServerByte Setup first.', parent=window)
+        except CONFIG_ERRORS:
+            messagebox.showerror('Backup schedule unavailable', 'Check the private data folder.', parent=window)
+        else:
+            self.configuration_status = ('Daily configuration backups are enabled.' if enable else
+                                         'Daily configuration backups are disabled.')
+            self.refresh_configuration_options()
 
     def update_options(self):
         if self.stopping:
@@ -610,6 +777,7 @@ class Dashboard:
                 self.root.destroy()
                 return
             self.http, self.pet = event
+            self.configuration = DesktopConfiguration(self.http.admin_tools, self.pet.data_dir)
             self.status.configure(text='Running   •   ' + URL)
             if self.start_hidden:
                 if self.tray:

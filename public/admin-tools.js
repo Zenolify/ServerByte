@@ -134,9 +134,18 @@
       })
     }
     if (canMaintain) {
-      field(form, 'maintenance', 'Daily maintenance (server time)', {
+      field(form, 'maintenance', 'Maintenance (server time)', {
         placeholder: 'HH:MM-HH:MM', maxLength: 11, value: row?.maintenance || '',
       })
+      const weekdays = element('fieldset', '', {className: 'weekdays'})
+      weekdays.append(element('legend', 'Start days · leave empty for every day'))
+      ;['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].forEach((day,i)=>{
+        const label=element('label',day)
+        label.prepend(element('input','',{type:'checkbox',name:'weekday',value:String(i),
+          checked:row?.maintenanceDays?.includes(i) || false}))
+        weekdays.append(label)
+      })
+      form.append(weekdays)
     } else if (!peer && row?.maintenance) {
       form.append(element('p', 'Daily maintenance ' + row.maintenance + ' is managed in the local settings file.'))
     }
@@ -147,6 +156,7 @@
         if (data.has('kind')) changeBody.kind = data.get('kind')
         if (canLink) changeBody.launchUrl = data.get('launchUrl')
         if (canMaintain) changeBody.maintenance = data.get('maintenance')
+        if (canMaintain) changeBody.maintenanceDays = data.getAll('weekday').map(Number)
         change(changeBody, 'Save this ' + group + ' setting? Reopen ServerByte to apply it.')
       })
     }

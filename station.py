@@ -1,6 +1,11 @@
 """Local monitor. Slow probes and outbound messages run outside the database lock."""
 from collections import deque
+import management_schedule
 import insights
+from resource_trends import ResourceTrends
+from network_insights import NetworkInsights
+from service_intelligence import ServiceIntelligence
+from intelligent_alerts import IntelligentAlerts
 import maintenance
 import copy
 import os
@@ -97,6 +102,12 @@ class Station:
         apply_pending_restore(self.db, pet.data_dir)
         self.push = web_push.Channel(self.db, self.lock)
         self.settings = {**DEFAULTS, **self.read('settings', {})}
+        self.resource_trends = ResourceTrends(cfg)
+        self.network_insights = NetworkInsights(cfg, pet.data_dir)
+        self.service_intelligence = ServiceIntelligence(cfg)
+        self.advisories = IntelligentAlerts()
+        self.inventory_at = None
+        self.analysis_unavailable = False
         self.insights = insights.SystemStats(cfg, pet.data_dir)
         self.progress = dict(xp=0, streak=0, rescues=0, last=0, uptimeMilestone=0)
         self.progress.update(self.read('progress', {}))
@@ -139,6 +150,14 @@ class Station:
         self._next_inventory = 0
         self._network_at = 0
         self._network_previous = None
+        from managed_services import ManagedServices
+        from managed_docker import ManagedDocker
+        self.managed_services = ManagedServices(self)
+        self.managed_docker = ManagedDocker(self)
+        self.alert_schedule = self.read('alert_schedule', {})
+        self.notifications.muted = self.push.muted = self.muted
+        self._active_windows = set()
+        self._domain_hour = None
         self._watch_until = 0
 
     @contextmanager
@@ -184,9 +203,14 @@ class Station:
             self.save('settings')
             return opts
 
+    def muted(self):
+        return management_schedule.quiet(self.alert_schedule, time.time())
+
     def event(self, name, title, detail='', alert=False):
         with self.lock:
             self.db.execute('INSERT INTO events VALUES (?,?,?,?)', (int(time.time()), name, title, detail))
+            if alert and self.muted():
+                return
             if alert and setting('DISCORD') and not self.outbox.full():
                 self.outbox.put_nowait(f'ServerByte · {name} · {title} {detail}')
             if alert:
@@ -331,9 +355,17 @@ class Station:
                 predicted = (drive or {}).get('failurePredicted')
                 if type(predicted) is bool:
                     evidence[letter + SMART_ALERT] = predicted
+            if self.cfg.get('domainExpiry') and self._domain_hour != now // 3600:
+                management_schedule.reminders(self, now)
             for name, item in readings.items():
-                if checks.scheduled(self.specs[name], now):
+                paused = checks.scheduled(self.specs[name], now)
+                if paused:
                     item = readings[name] = checks.paused()
+                if paused != (name in self._active_windows):
+                    result = 'Maintenance started' if paused else 'Maintenance ended'
+                    if not paused and not item.get('maintenance') and item.get('ok') is not None:
+                        result += ' · check passed' if item['ok'] else ' · check failed'
+                    self.event(name, result)
                 if name in self.scheduled and item.get('ok') is True and not item.get('maintenance'):
                     self.last_healthy[name] = now
                 elif name in self.scheduled and not item.get('maintenance'):
@@ -407,6 +439,8 @@ class Station:
             if now >= self._next_cleanup or now < self._next_cleanup - 3600:
                 for table in ('samples', 'checks', 'events', 'drive_history'):
                     self.db.execute('DELETE FROM ' + table + ' WHERE t < ?', (now - self.cfg.get('retentionDays', 30) * DAY,))
+                from incident_timeline import prune
+                prune(self.db, now - self.cfg.get('retentionDays', 30) * DAY)
                 self.db.execute('PRAGMA optimize')
                 self._next_cleanup = now + 3600
             self._history_cache.clear()
@@ -417,8 +451,31 @@ class Station:
                                                    self.services, self.incidents)
                 except (AttributeError, TypeError, ValueError):
                     pass  # Keep monitoring while a previous cache expires.
+        self._active_windows = {name for name in readings if checks.scheduled(self.specs[name], now)}
+        self._domain_hour = now // 3600
+        # Optional analysis runs only after committing the monitoring transaction.
+        with self.lock:
+            try:
+                self.resource_trends.observe(now, vitals, self.insights.snapshot(for_trends=True))
+                self.service_intelligence.observe(now, readings, self.docker, self.containers, self.inventory_at)
+                self.advisories.observe(now, self.resource_trends.snapshot(now, alerts_only=True),
+                                        self.service_intelligence.snapshot(now),
+                                        self.network_insights.snapshot(now, compact=True))
+                self.analysis_unavailable = False
+            except (AttributeError, LookupError, TypeError, ValueError, ArithmeticError):
+                self.analysis_unavailable = True
         if health is not None:
             health_cache.write_health(self.pet.data_dir, health)
+
+    def intelligence(self):
+        now = int(time.time())
+        with self.lock:
+            if self.analysis_unavailable:
+                return {'unavailable': True}
+            return dict(resources=self.resource_trends.snapshot(now, compact=True),
+                        services=self.service_intelligence.snapshot(now),
+                        network=self.network_insights.snapshot(now, compact=True),
+                        alerts=self.advisories.snapshot(now))
 
     def history(self, days):
         if days not in (1, 7, 30, '5m', '15m', '1h'):
@@ -482,6 +539,8 @@ class Station:
                                       eligible=self.eligible(name, time.time(), True),
                                       incident=self.incidents.get(name, {}))
                 services[name]['kind'] = spec.get('kind', 'http')
+                if view == 'monitor' and 'immichBackupCheck' in spec:
+                    services[name]['immichBackupCheck'] = spec['immichBackupCheck']
                 if 'launchUrl' in spec:
                     services[name]['launchUrl'] = spec['launchUrl']
             data = dict(services=services, settings=self.settings, progress=self.progress,
@@ -506,6 +565,8 @@ class Station:
                         services[name]['uptimeHistory'] = history
             if view in ('all', 'monitor'):
                 data.update(drives=self.drives, docker=self.docker, containers=self.containers, peers=self.peers)
+            if view == 'monitor':
+                data['dockerInventoryAt'] = self.inventory_at
             if view in ('all', 'developer'):
                 rows = self.db.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 80').fetchall()
                 data.update(events=rows, daily=self.daily, model=bool(self.model))
@@ -557,6 +618,7 @@ class Station:
             else:
                 self.network = [None, None]
             self._network_at, self._network_previous = now, totals
+            self.network_insights.observe(int(time.time()), self.network)
             self._live.append((now, vitals['cpuPercent'], vitals['memoryPercent'],
                                vitals['diskPercent'], *self.network))
 
@@ -598,7 +660,22 @@ class Station:
         wait(self.children)
         self.db.close()
 
+    def _service_scheduler(self):
+        while not self.pet.stop.is_set():
+            try:
+                self.managed_services.tick(int(time.time()))
+            except (ValueError, RuntimeError, OSError, sqlite3.Error):
+                try:
+                    with self._transaction():
+                        self.event('Windows service management', 'Service check failed')
+                except sqlite3.Error:
+                    return
+            if self.pet.stop.wait(10):
+                return
+
     def background(self):
+        if self.cfg.get('managedServices'):
+            self._spawn(self._service_scheduler)
         if self.push.enabled:
             self._spawn(self.push.run, (self.pet.stop,))
         if 'watchdog' in self.notifications.channels:
@@ -619,7 +696,8 @@ class Station:
                     message = self.outbox.get(timeout=60 if self.daily else 3)
                     if message is None:
                         return
-                    io.notify(message)
+                    if not self.muted():
+                        io.notify(message)
                 except queue.Empty:
                     continue
                 except Exception:
@@ -701,6 +779,7 @@ class Station:
                 rows, status = {}, 'Unavailable'
             with self.lock:
                 self.containers, self.docker = rows, status
+                self.inventory_at = int(time.time()) if status == 'Connected' else None
         finally:
             with self.lock:
                 self._inventory_busy = False
@@ -799,5 +878,5 @@ class Station:
                     self.request_recovery()
                 except sqlite3.Error:
                     pass  # _transaction marks failed samples unavailable for recovery.
-                self.insights.poll()
+                self.insights.poll(self.resource_trends.optional_interval_seconds(int(time.time())))
                 self.pet.stop.wait(self.cfg.get('serviceIntervalSeconds', 15))

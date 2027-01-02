@@ -22,6 +22,8 @@ import browser_sessions
 import browser_security
 import integrations
 import diagnostics
+import management_access
+import management_schedule
 from controller import recovery_controller
 from local_files import PUBLIC_DIRECTORY, checked_directory, open_regular
 from station import Station
@@ -257,7 +259,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not role:
             self.access.activity.record('login-denied', self.private)
             return self.login_response(401)
-        token = self.access.sessions.issue(host, role, previous, identity=identity)
+        token = self.access.sessions.issue(host, role, previous, identity=identity, browser=self.headers.get('User-Agent', ''))
         self.access.activity.record('login-accepted', self.private, role)
         return self.login_response(204, token=token)
 
@@ -348,7 +350,13 @@ class Handler(SimpleHTTPRequestHandler):
                                      or path not in ('/', '/index.html', '/app.js', '/style.css',
                                                      '/dashboard.js', '/dashboard.css', '/admin-tools.js', '/admin-tools.css',
                                                      '/reports.js', '/accounts.js', '/accounts.css', '/portal.js', '/portal.css',
-                                                     '/insights3.js', '/insights3.css', '/route-save.js',
+                                                     '/management.css', '/management.js', '/access4.js',
+                                                     '/services4.js', '/docker4.js',
+                                                     '/applications.js', '/applications.css',
+                                                     '/incidents.js', '/incidents.css',
+                                                     '/topology.js', '/topology.css',
+                                                     '/display.js', '/display.css',
+                                                     '/intelligence.js', '/intelligence.css', '/insights3.js', '/insights3.css', '/route-save.js',
                                                      '/remote-access.js', '/remote-access.css', '/manifest.webmanifest', '/sw.js', '/mobile.js', '/mobile.css',
                                                      '/companion.html', '/companion.js', '/companion.css',
                                                      '/diagnostics.js', '/diagnostics.css', '/apple-touch-icon.png',
@@ -388,14 +396,61 @@ class Handler(SimpleHTTPRequestHandler):
                     persisted=state['persisted'], lastCheck=state['lastCheck'], network=state.get('network', []),
                     drives=state.get('drives', {}), containers={}, peers={}, docker='Unavailable')
 
+    def management_request(self, category):
+        if self.viewer or self.private or self.service_mode:
+            return self.send_error(403)
+        if category == 'overview' and self.command == 'GET':
+            return self.send_json({'categories': [key for key in management_access.CATEGORIES
+                                                  if management_access.allowed(self, key)]})
+        station = self.pet.station
+        try:
+            body = self.json_object() if self.command == 'POST' else None
+            with management_access.guard(self, category) as allowed:
+                if not allowed:
+                    raise PermissionError
+                if body is None:
+                    if category == 'security':
+                        result = management_access.snapshot(self)
+                    elif category == 'maintenance':
+                        result = management_schedule.snapshot(station)
+                    elif category == 'domains':
+                        result = management_schedule.domains(station)
+                    elif category == 'services':
+                        result = station.managed_services.snapshot()
+                    else:
+                        result = station.managed_docker.snapshot()
+                else:
+                    if category == 'domains':
+                        raise PermissionError
+                    if body.get('confirm') is not True and not (
+                            category == 'docker' and body.get('action') == 'logs'):
+                        raise ValueError
+                    with station._transaction():
+                        station.event('Administration', 'Management request', category)
+                    if category == 'security':
+                        result = management_access.act(self, body)
+                    elif category == 'maintenance':
+                        result = management_schedule.change(station, body)
+                    elif category == 'services':
+                        result = station.managed_services.act(body)
+                    else:
+                        result = station.managed_docker.act(body)
+        except PermissionError:
+            return self.send_json({'error': 'Management access denied.'}, 403)
+        except (TypeError, KeyError, ValueError, RecursionError, OverflowError):
+            return self.send_json({'error': 'Check the request, confirmation and configured permissions.'}, 400)
+        except (OSError, RuntimeError, sqlite3.Error):
+            return self.send_json({'error': 'Management unavailable. Check local status before retrying.'}, 503)
+        self.send_json(result)
+
     def account_request(self):
         store = self.access.accounts
-        if not store or self.viewer or self.private:
+        if not store or self.viewer or self.private or not management_access.is_bootstrap(self):
             self.send_error(403)
             return
         try:
             body = self.json_object() if self.command == 'POST' else None
-            with store.lock:
+            with management_access.LOCK, store.lock:
                 sessions = self.access.sessions
                 if sessions.lookup(*self.session_key) != 'admin':
                     self.send_error(403)
@@ -421,7 +476,15 @@ class Handler(SimpleHTTPRequestHandler):
             return
         from admin_tools import AdminError
         try:
-            result = tools.snapshot() if self.command == 'GET' else tools.mutate(self.json_object())
+            if self.command == 'GET':
+                result = tools.snapshot()
+            else:
+                body = self.json_object()
+                with management_access.legacy_guard(self, None) as allowed:
+                    if allowed:
+                        result = tools.mutate(body)
+                if not allowed:
+                    return self.send_error(403)
         except AdminError as error:
             self.send_json({'error': str(error)}, error.status)
         except (OSError, sqlite3.Error, TypeError, ValueError, KeyError, RecursionError):
@@ -435,6 +498,12 @@ class Handler(SimpleHTTPRequestHandler):
             result = {key: value for key, value in result.items() if key != 'driveHistory'}
         self.send_json(result)
 
+    def incident_sources(self):
+        with self.pet.lock:
+            events = list(self.pet.events)
+        return dict(worker_events=events,
+                    security_events=self.access.activity.snapshot() if self.access.sessions else ())
+
     def do_GET(self):
         path = urlsplit(self.path).path
         if path == '/api/boot-host':
@@ -444,10 +513,43 @@ class Handler(SimpleHTTPRequestHandler):
             vitals = self.pet.boot_snapshot()
             self.send_json({key: vitals[key] for key in (
                 'hostFresh', 'sampleAt', 'cpuPercent', 'memoryPercent', 'memoryTotal', 'uptimeSeconds', 'uptimeSource')})
+        elif path == '/api/dashboard-layout':
+            import dashboard_layouts
+            return dashboard_layouts.handle(self)
+        elif path == '/api/incidents':
+            import incident_timeline
+            try:
+                result = incident_timeline.snapshot(self.pet.station, **self.incident_sources())
+            except sqlite3.Error:
+                return self.send_json({'error': 'Incident history unavailable.'}, 503)
+            return self.send_json(result)
+        elif path.startswith('/api/manage/'):
+            return self.management_request(path[12:])
+        elif path == '/api/application-history':
+            from application_history import history
+            try:
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=2)
+                result = history(self.pet.station, query)
+            except ValueError:
+                return self.send_json({'error': 'Select a configured application.'}, 400)
+            except sqlite3.Error:
+                return self.send_json({'error': 'History unavailable.'}, 503)
+            return self.send_json(result)
         elif path == '/api/accounts':
             return self.account_request()
         elif path == '/api/admin-tools':
             return self.admin_request()
+        elif path == '/api/health-report':
+            from health_reports import summary
+            try:
+                query = parse_qs(urlsplit(self.path).query, max_num_fields=1, keep_blank_values=True)
+                if query.get('days') not in (['1'], ['7'], ['30']):
+                    raise ValueError
+                self.send_json(summary(self.pet.station, int(query['days'][0])))
+            except ValueError:
+                self.send_json({'error': 'Choose 1, 7 or 30 days.'}, 400)
+            except sqlite3.Error:
+                self.send_json({'error': 'History unavailable.'}, 503)
         elif path == '/api/insights3':
             from web_reports import summary
             try:
@@ -478,6 +580,10 @@ class Handler(SimpleHTTPRequestHandler):
                     state.update(self.pet.station.snapshot(view, dashboard_uptime=True))
                 else:
                     state.update(self.pet.station.snapshot(view))
+                if view == 'monitor':
+                    state['proxyDomains'] = {name: spec['domain'] for name, spec in self.pet.station.specs.items()
+                                             if spec.get('kind') == 'caddy' and spec.get('domain')}
+                    state['intelligence'] = self.pet.station.intelligence()
                 if view in ('monitor', 'developer'):
                     state['localHardware'] = self.pet.station.insights.snapshot()
             if not self.viewer and view in ('dashboard', 'all'):
@@ -491,6 +597,8 @@ class Handler(SimpleHTTPRequestHandler):
                 state["role"] = self.role
                 if self.access.accounts and not self.viewer and not self.private:
                     state["browserAccounts"] = True
+                    import dashboard_layouts
+                    state['layoutScope'] = dashboard_layouts.session_scope(self)
                 if not self.viewer and view == "developer":
                     state["securityEvents"] = self.access.activity.snapshot()
             self.send_json(state)
@@ -536,13 +644,32 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == '/api/dashboard-layout':
+            import dashboard_layouts
+            return dashboard_layouts.handle(self)
+        if path == '/api/incidents':
+            import incident_timeline
+            try:
+                result = incident_timeline.annotate(self.pet.station, self.json_object(), **self.incident_sources())
+            except (ValueError, RecursionError):
+                return self.send_json({'error': 'Check the incident and annotation.'}, 400)
+            except sqlite3.Error:
+                return self.send_json({'error': 'Incident annotations unavailable.'}, 503)
+            return self.send_json(result)
+        if path.startswith('/api/manage/'):
+            return self.management_request(path[12:])
         if path == '/api/remote-access':
             tools = getattr(self.server, 'admin_tools', None)
             if self.private or self.viewer or self.service_mode or tools is None:
                 return self.send_error(403)
             import remote_settings
             try:
-                result = remote_settings.handle(tools, self.access, self.json_object())
+                body = self.json_object()
+                with management_access.legacy_guard(self, None) as allowed:
+                    if allowed:
+                        result = remote_settings.handle(tools, self.access, body)
+                if not allowed:
+                    return self.send_error(403)
             except ValueError as error:
                 return self.send_json({'error': str(error)}, 400)
             except (OSError, KeyError, TypeError, RecursionError):
@@ -564,11 +691,21 @@ class Handler(SimpleHTTPRequestHandler):
                     station.push.update(body)
                     self.send_json({'ok': True})
                 elif path == '/api/settings':
-                    self.send_json(station.configure(body))
+                    with management_access.legacy_guard(self, None) as allowed:
+                        if allowed:
+                            result = station.configure(body)
+                    if not allowed:
+                        return self.send_error(403)
+                    self.send_json(result)
                 elif path == '/api/ask':
                     self.send_json(dict(message=station.report(str(body.get('question', ''))[:500])))
                 elif body.get('confirm') is True and isinstance(body.get('name'), str):
-                    self.send_json(dict(message=station.recover(body['name'], manual=True)))
+                    with management_access.legacy_guard(self, 'docker') as allowed:
+                        if allowed:
+                            result = dict(message=station.recover(body['name'], manual=True))
+                    if not allowed:
+                        return self.send_error(403)
+                    self.send_json(result)
                 else:
                     raise ValueError('Explicit confirmation required')
             except (TypeError, ValueError) as error:
@@ -723,6 +860,9 @@ def serve(args, cfg, access, *, ready=None, stop_event=None, boot_host=None, ins
             start(pet.sample_loop, pet.station.pulse)
             start(pet.station.run)
             if not service:
+                options = cfg.get('networkInsights', {})
+                if any(options.get(k) for k in ('probesEnabled', 'measurementsEnabled', 'speedTestEnabled')):
+                    start(pet.station.network_insights.run, pet.stop)
                 start(pet.station.background)
                 start(pet.note_loop, args.note_interval)
                 if pet.trigger.key:

@@ -15,7 +15,7 @@ Verify each installer against its trusted SHA-256 using [the upgrade guide](upda
 
 ## Prepare a signed GitHub release
 
-Use a fresh clean checkout of the reviewed commit already on GitHub. Follow [Windows build prerequisites](windows5.md), with ISCC.exe and signtool.exe on PATH. Use an existing trusted code-signing certificate with its private key in the current user's Windows certificate store. No key file belongs in the repo or GitHub Actions. Use your issuer's timestamp service. Store release notes outside the checkout.
+Use a fresh clean checkout of the reviewed commit already on GitHub. Follow [Windows build prerequisites](windows5.md), with ISCC.exe and signtool.exe on PATH. Use an existing trusted code-signing certificate with its private key in the current user's Windows certificate store. No key file belongs in the repo or GitHub Actions. Use your issuer's timestamp service. Review [the proposed notes](release-notes-0.3.3.md) and copy the final text outside the checkout.
 
 ```powershell
 python signed_release.py C:\Builds\ServerByte-0.3.3 --publisher $thumbprint --timestamp $timestampUrl --notes C:\Builds\notes.md
@@ -23,6 +23,34 @@ python signed_release.py C:\Builds\ServerByte-0.3.3 --publisher $thumbprint --ti
 
 This only builds and verifies locally. The build checks certificate usage, validity and timestamp, signs the app and installer, and verifies both publishers. The release tool also checks the installer version and checksum. It writes build.json only after those checks pass. Unsigned CI packages are for manual testing only.
 
-With separate approval for tagging and draft upload, first create the numeric tag (for example `v0.3.3`) on GitHub at the reviewed commit. Authenticate GitHub CLI as a maintainer and use a **new** output directory with the same command plus `--create-draft`. Add `--beta` for a prerelease. The command requires an existing matching tag and creates a draft with notes, installer, checksum and manifest. It never publishes. Test the exact draft bytes before publication. Check for a partial draft if upload fails.
+## Check the exact signed files before drafting
 
-After separate publication approval, review the draft, target commit, digest and channel on GitHub. Preserve older signed builds for rollback. Once a stable release exists, point users to [the latest stable release](https://github.com/Zenolify/ServerByte/releases/latest). An unsigned installation still needs a manual transition to a trusted signed build.
+Retain the entire output directory including the signed application under `dist`. Do not rebuild between validation and draft upload. Run the Windows checks above against the signed installer, including an interactive same-version repair and the authorised before-login boot trial. Confirm rollback after interruption restores configuration, accounts and committed history. Keep private VM records outside source control.
+
+Run the stability harness on the reviewed source in a disposable environment. In Command Prompt use `python -u tests/soak_service.py 86400 --request-interval 15 > C:\Builds\soak.log`. For 72 hours substitute 259200. Check the process exit code and final PASS line. This exercises the isolated monitor under synthetic load. It cannot validate Windows installation or service registration.
+
+Copy this template into a private evidence.json outside the repository. Replace the blank fields with the full commit and installer SHA-256 from build.json and the lowercase SHA-256 of the raw log. Set each flag to true only after observing that result for this candidate. This is a maintainer attestation. The checker cannot authenticate the operator or prove that a log belongs to a particular VM.
+
+```json
+{
+  "source": "",
+  "sha256": "",
+  "soak_sha256": "",
+  "fresh_install": false,
+  "upgrade_data_retention": false,
+  "failed_upgrade_rollback": false,
+  "uninstall_preservation": false,
+  "boot_before_login": false,
+  "same_version_repair": false
+}
+```
+
+Verify locally without tagging, uploading or rebuilding.
+
+```powershell
+python signed_release.py C:\Builds\ServerByte-0.3.3 --publisher $thumbprint --notes C:\Builds\notes.md --review --evidence C:\Builds\evidence.json --soak-log C:\Builds\soak.log
+```
+
+Only after separate approval for tagging and draft upload, create the numeric tag (v0.3.3) at the verified commit on GitHub. Authenticate GitHub CLI as a maintainer. Replace `--review` with `--create-draft` in the same command. Add `--beta` for a prerelease. This repeats the checks while holding the build files open against writes and verifies the remote tag. It uploads the installer, checksum and manifest to a draft. Evidence files, logs and signing keys stay local. Check for partial drafts after failure.
+
+Review the draft notes, target commit, channel and uploaded SHA-256 against the tested installer. Keep previous signed assets available for rollback. Publication requires a separate decision. No command here publishes a release.

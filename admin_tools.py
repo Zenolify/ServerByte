@@ -111,7 +111,7 @@ def _simple(spec):
     kind = spec.get('kind', 'http')
     return (kind in KINDS
             and spec.get('policy', 'observe') == 'observe'
-            and not (spec.keys() - {'kind', 'port', 'policy', 'maintenance', 'launchUrl'}))
+            and not (spec.keys() - {'kind', 'port', 'policy', 'maintenance', 'maintenanceDays', 'launchUrl'}))
 
 
 def _editable(config):
@@ -123,6 +123,7 @@ def _editable(config):
             'port': spec.get('port'),
             'maintenance': spec.get('maintenance', ''),
             'launchUrl': spec.get('launchUrl', ''),
+            'maintenanceDays': spec.get('maintenanceDays', []),
             'canLink': kind not in NO_LINK,
             'canMaintain': 'restartAt' not in spec,
             'canReplace': _simple(spec),
@@ -353,6 +354,12 @@ class AdminTools:
                 raise AdminError('This entry is no longer saved.', 409)
             if group == 'services' and not _simple(rows[name]):
                 raise AdminError('Remove this advanced check from the local settings file.')
+            if group == 'services':
+                graph = config.get('serviceDependencies', {})
+                graph.pop(name, None)
+                for upstreams in graph.values():
+                    if name in upstreams:
+                        upstreams.remove(name)
             del rows[name]
             return
         previous = body.get('previous')
@@ -388,8 +395,24 @@ class AdminTools:
                     spec[key] = value
                 else:
                     spec.pop(key, None)
+            if 'maintenanceDays' in body:
+                days = body['maintenanceDays']
+                if 'restartAt' in spec and days != spec.get('maintenanceDays', []):
+                    raise AdminError('Manage scheduled restart days locally.')
+                if days != []:
+                    spec['maintenanceDays'] = days
+                else:
+                    spec.pop('maintenanceDays', None)
+            if not spec.get('maintenance'):
+                spec.pop('maintenanceDays', None)
             rows[name] = spec
         if previous is not None and previous != name:
+            if group == 'services' and 'serviceDependencies' in config:
+                config['serviceDependencies'] = {
+                    name if key == previous else key:
+                        [name if dep == previous else dep for dep in upstreams]
+                    for key, upstreams in config['serviceDependencies'].items()
+                }
             del rows[previous]
 
     def _settings_backup(self, root, config):
@@ -423,6 +446,11 @@ class AdminTools:
                         current[key] = row[key]
                     else:
                         current.pop(key, None)
+            if 'restartAt' not in current and ('maintenanceDays' in row or not current.get('maintenance')):
+                if row.get('maintenanceDays') and current.get('maintenance'):
+                    current['maintenanceDays'] = row['maintenanceDays']
+                else:
+                    current.pop('maintenanceDays', None)
         peers = saved['peers']
         for name, port in peers.items():
             if config.get('peers', {}).get(name) != port:

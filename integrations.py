@@ -64,7 +64,7 @@ def validate_config(cfg):
                            ('networkIntervalSeconds', 5, 60), ('retentionDays', 1, 365)):
         if key in cfg and (type(cfg[key]) is not int or not low <= cfg[key] <= high):
             raise ValueError(f'{key} must be an integer from {low} to {high}')
-    for option in ('driveHealth', 'exportMcpHealth', 'processStats', 'cpuTemperature'):
+    for option in ('driveHealth', 'exportMcpHealth', 'processStats', 'cpuTemperature', 'adaptiveSampling'):
         if type(cfg.get(option, False)) is not bool:
             raise ValueError(f'{option} must be a boolean')
     names = set()
@@ -96,6 +96,20 @@ def validate_config(cfg):
                 if container in names or not CONTAINER_NAME.fullmatch(container):
                     raise ValueError('Container names must be valid and unique')
                 names.add(container)
+    for spec in cfg.get('services', {}).values():
+        if 'immichBackupCheck' in spec:
+            name = spec['immichBackupCheck']
+            if (spec.get('kind') != 'immich' or not isinstance(name, str)
+                    or cfg['services'].get(name, {}).get('kind') != 'kopia'):
+                raise ValueError('immichBackupCheck must link an Immich service to a configured Kopia check')
+    import managed_services, managed_docker, management_schedule
+    managed_services.validate(cfg)
+    managed_docker.validate(cfg)
+    management_schedule.validate(cfg)
+    from network_insights import validate_network_insights
+    from service_intelligence import validate_service_dependencies
+    validate_network_insights(cfg.get('networkInsights', {}))
+    validate_service_dependencies(cfg)
     return cfg
 
 
@@ -302,7 +316,9 @@ def docker(*args):
         if not isinstance(target, str) or not (
                 (command == DOCKER_IDENTITY and CONTAINER_NAME.fullmatch(target))
                 or (command in DOCKER_ID_COMMANDS and CONTAINER_ID.fullmatch(target))):
-            raise ValueError('Unsupported Docker request')
+            from managed_docker import allowed_command
+            if not allowed_command(args):
+                raise ValueError('Unsupported Docker request')
     if sys.platform == 'win32':
         endpoint = 'npipe:////./pipe/docker_engine'
     elif sys.platform == 'linux':
@@ -315,7 +331,7 @@ def docker(*args):
                    and key.upper() not in ('JELLYFIN_API_KEY', 'IMMICH_API_KEY', 'NEXTCLOUD_AUTH', 'SYNCTHING_API_KEY')}
     if not _docker_slots.acquire(blocking=False):
         raise OSError('Docker request budget busy')
-    timeout = DOCKER_RECOVERY_TIMEOUT if args[0] in ('start', 'restart') else DOCKER_READ_TIMEOUT
+    timeout = DOCKER_RECOVERY_TIMEOUT if args[0] in ('start', 'stop', 'restart', 'update') else DOCKER_READ_TIMEOUT
     deadline = time.monotonic() + timeout
     try:
         process = subprocess.Popen(['docker', '--host', endpoint, *args], stdin=subprocess.DEVNULL,
